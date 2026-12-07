@@ -19,8 +19,11 @@ AMBIENTE = {"nome": "Sala", "ares": [AR1, AR2], "temperatura": TEMP, "aberturas"
             "tempo_aberta": 0, "pausa_manual": 60, "desligar_fora_horario": True, "tempo_sem_presenca": 30}
 
 
-def _ar(hass, eid, estado="off", temp=24.0, ctx=None):
-    hass.states.async_set(eid, estado, {"temperature": temp, "hvac_modes": ["off", "cool", "heat"]}, context=ctx)
+def _ar(hass, eid, estado="off", temp=24.0, ctx=None, fan=None):
+    velho = hass.states.get(eid)
+    fan = fan or (velho.attributes.get("fan_mode") if velho else None) or "auto"
+    hass.states.async_set(eid, estado, {"temperature": temp, "hvac_modes": ["off", "cool", "heat"], "fan_mode": fan,
+                                        "fan_modes": ["quiet", "low", "med", "high", "auto"]}, context=ctx)
 
 
 def _servicos(hass, chamadas):
@@ -38,6 +41,13 @@ def _servicos(hass, chamadas):
             chamadas.append(("temp", eid, call.data["temperature"]))
             _ar(hass, eid, hass.states.get(eid).state, call.data["temperature"], call.context)
 
+    async def fan(call: ServiceCall):
+        for eid in ids(call):
+            chamadas.append(("fan", eid, call.data["fan_mode"]))
+            st = hass.states.get(eid)
+            _ar(hass, eid, st.state, st.attributes["temperature"], call.context, call.data["fan_mode"])
+
+    hass.services.async_register("climate", "set_fan_mode", fan)
     hass.services.async_register("climate", "set_hvac_mode", hvac)
     hass.services.async_register("climate", "set_temperature", temp)
 
@@ -419,3 +429,49 @@ async def test_termometro_ignora_bateria_e_prefere_umidade(hass: HomeAssistant):
     hass.states.async_set(e.entity_id, "off", {})
     amb = montar_ambientes(hass, [e.entity_id], [])
     assert amb[0]["temperatura"] == certo
+
+
+
+async def test_eficiencia_ventilador_e_temperatura(hass: HomeAssistant, monkeypatch):
+    """Como a automação antiga: frio chegou a 24 → quiet/24; subiu a 24,3 → auto/22. Quente: 24 → quiet/24; 22,5 → auto/26."""
+    monkeypatch.setattr(clima_mod, "RELIGAR_MIN", clima_mod.timedelta(0))
+    monkeypatch.setattr(clima_mod, "ESPERA_MOD", clima_mod.timedelta(0))
+    entry, ch = await _montar(hass, operacao="automatico", ares=[AR1])
+    await _ligar(hass, CONFORTO); await _ligar(hass, EFICIENCIA)
+    assert hass.states.get("select.clima_sala_eficiencia_frio_ventilador_ao_chegar").state == "quiet"
+    hass.states.async_set(TEMP, "26.5"); await _avaliar(hass, entry)        # conforto liga no frio, 23
+    assert hass.states.get(AR1).state == "cool"
+    st = hass.states.get(AR1)
+    assert st.attributes["fan_mode"] == "auto" and st.attributes["temperature"] == 22   # longe: auto/22
+    hass.states.async_set(TEMP, "24"); await _avaliar(hass, entry)          # chegou: quiet/24 (e não desliga no 24? desliga)
+    # 24 é também o ponto de desligar do conforto: o ar desliga, então testamos o "chegou" com o desligar mais baixo
+    await hass.services.async_call("number", "set_value",
+                                   {"entity_id": "number.clima_sala_frio_desliga_em", "value": 23}, blocking=True)
+    hass.states.async_set(TEMP, "26.5"); await _avaliar(hass, entry)
+    hass.states.async_set(TEMP, "23.9"); await _avaliar(hass, entry)
+    st = hass.states.get(AR1)
+    assert st.state == "cool" and st.attributes["fan_mode"] == "quiet" and st.attributes["temperature"] == 24
+    # o 22 que a eficiência põe não é "corrigido" pelo limite de 23
+    hass.states.async_set(TEMP, "24.4"); await _avaliar(hass, entry)
+    st = hass.states.get(AR1)
+    assert st.attributes["fan_mode"] == "auto" and st.attributes["temperature"] == 22
+    await _avaliar(hass, entry)
+    assert hass.states.get(AR1).attributes["temperature"] == 22
+    # quente
+    hass.states.async_set(TEMP, "14"); _ar(hass, AR1, "off"); await hass.async_block_till_done()
+    await hass.services.async_call("button", "press", {"entity_id": "button.clima_sala_retomar_automatico"}, blocking=True)
+    await _avaliar(hass, entry)
+    assert hass.states.get(AR1).state == "heat"
+    st = hass.states.get(AR1)
+    assert st.attributes["fan_mode"] == "auto" and st.attributes["temperature"] == 26     # longe no quente
+    await hass.services.async_call("number", "set_value",
+                                   {"entity_id": "number.clima_sala_quente_desliga_em", "value": 25}, blocking=True)
+    hass.states.async_set(TEMP, "24.1"); await _avaliar(hass, entry)
+    st = hass.states.get(AR1)
+    assert st.attributes["fan_mode"] == "quiet" and st.attributes["temperature"] == 24
+    # valor sem sentido é recusado
+    import pytest
+    from homeassistant.exceptions import ServiceValidationError
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call("number", "set_value",
+                                       {"entity_id": "number.clima_sala_eficiencia_frio_se_subir_para", "value": 23}, blocking=True)

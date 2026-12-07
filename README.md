@@ -74,6 +74,19 @@ Cada cômodo vira o dispositivo **Clima · <cômodo>**, com tudo numa tela só (
   (00:00 e 00:00 = o dia todo), Desligar no fim do horário, Janela aberta: desligar após,
   Pausa após ajuste manual, Casa vazia: desligar após
 
+**Eficiência com o ar ligado** (todos os valores ajustáveis na seção Configuração): troca ventilador e temperatura
+no ar conforme a sala chega perto ou se afasta do conforto, depois de 2 minutos na faixa.
+
+| Lado | Quando | Ventilador | Temperatura no ar |
+|---|---|---|---|
+| Frio | ao chegar em 24 °C | quiet | 24 °C |
+| Frio | se subir para 24,3 °C | auto | 22 °C |
+| Quente | ao chegar em 24 °C | quiet | 24 °C |
+| Quente | se cair para 22,5 °C | auto | 26 °C |
+
+O ventilador pode ser qualquer um que o ar aceite, ou *Não mudar*. Com a Eficiência ligada, quem ajusta a
+temperatura de um ar já ligado é ela (o Conforto só escolhe a temperatura ao ligar).
+
 Mudou ali, vale na hora e fica salvo. Valores que não fazem sentido (ex.: desligar o frio acima de onde ele liga)
 são recusados com a explicação. A escolha dos sensores (temperatura, janelas, presença) fica em **Configurar**.
 

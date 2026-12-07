@@ -184,6 +184,14 @@ NUMEROS = [
     ("ar_quente", 16, 30, 0.5, "°C"),
     ("limite_frio", 16, 30, 0.5, "°C"),
     ("limite_quente", 16, 30, 0.5, "°C"),
+    ("mod_frio_chegou", 16, 35, 0.1, "°C"),
+    ("mod_frio_chegou_ar", 16, 30, 0.5, "°C"),
+    ("mod_frio_subiu", 16, 35, 0.1, "°C"),
+    ("mod_frio_subiu_ar", 16, 30, 0.5, "°C"),
+    ("mod_quente_chegou", 5, 30, 0.1, "°C"),
+    ("mod_quente_chegou_ar", 16, 30, 0.5, "°C"),
+    ("mod_quente_caiu", 5, 30, 0.1, "°C"),
+    ("mod_quente_caiu_ar", 16, 30, 0.5, "°C"),
     ("tempo_aberta", 0, 60, 1, "min"),
     ("pausa_manual", 0, 480, 5, "min"),
     ("tempo_sem_presenca", 0, 480, 5, "min"),
@@ -191,7 +199,13 @@ NUMEROS = [
 ICONES = {"frio_liga": "mdi:snowflake-alert", "frio_desliga": "mdi:snowflake-off", "ar_frio": "mdi:snowflake-thermometer",
           "quente_liga": "mdi:fire-alert", "quente_desliga": "mdi:fire-off", "ar_quente": "mdi:sun-thermometer",
           "limite_frio": "mdi:leaf", "limite_quente": "mdi:leaf", "tempo_aberta": "mdi:window-open-variant",
-          "pausa_manual": "mdi:hand-back-right", "tempo_sem_presenca": "mdi:home-export-outline"}
+          "pausa_manual": "mdi:hand-back-right",
+          "mod_frio_chegou": "mdi:snowflake-check", "mod_frio_chegou_ar": "mdi:snowflake-thermometer",
+          "mod_frio_subiu": "mdi:snowflake-alert", "mod_frio_subiu_ar": "mdi:snowflake-thermometer",
+          "mod_quente_chegou": "mdi:fire-circle", "mod_quente_chegou_ar": "mdi:sun-thermometer",
+          "mod_quente_caiu": "mdi:fire-alert", "mod_quente_caiu_ar": "mdi:sun-thermometer",
+          "mod_frio_chegou_vent": "mdi:fan-chevron-down", "mod_frio_subiu_vent": "mdi:fan-chevron-up",
+          "mod_quente_chegou_vent": "mdi:fan-chevron-down", "mod_quente_caiu_vent": "mdi:fan-chevron-up", "tempo_sem_presenca": "mdi:home-export-outline"}
 
 
 class _Config(_Base):
@@ -272,4 +286,37 @@ class DesligarFimHorario(_Config, SwitchEntity):
 
     async def async_turn_off(self, **kwargs) -> None:
         await self.ctl.definir_cfg("desligar_fora_horario", False)
+        self.async_write_ha_state()
+
+
+VENTILADORES = ["mod_frio_chegou_vent", "mod_frio_subiu_vent", "mod_quente_chegou_vent", "mod_quente_caiu_vent"]
+VENT_PADRAO = ["auto", "quiet", "low", "medium", "high"]
+
+
+class VentiladorClima(_Config, SelectEntity):
+    """Ventilador que a eficiência põe no ar; as opções vêm do próprio ar (fan_modes) + 'manter'."""
+
+    def __init__(self, ctl: ControladorAmbiente, chave: str) -> None:
+        super().__init__(ctl, chave)
+
+    @property
+    def options(self) -> list[str]:
+        modos: list[str] = []
+        for eid in self.ctl.ares:
+            st = self.hass.states.get(eid) if self.hass else None
+            for m in (st.attributes.get("fan_modes") if st else None) or []:
+                if m not in modos:
+                    modos.append(m)
+        modos = modos or list(VENT_PADRAO)
+        atual = self.ctl.cfg.get(self.chave)
+        if atual and atual not in modos and atual != "manter":
+            modos.append(atual)
+        return ["manter", *modos]
+
+    @property
+    def current_option(self) -> str:
+        return self.ctl.cfg.get(self.chave) or "manter"
+
+    async def async_select_option(self, option: str) -> None:
+        await self.ctl.definir_cfg(self.chave, option)
         self.async_write_ha_state()

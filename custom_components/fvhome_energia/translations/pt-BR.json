@@ -266,6 +266,30 @@
       },
       "tempo_sem_presenca": {
         "name": "Casa vazia: desligar após"
+      },
+      "mod_frio_chegou": {
+        "name": "Eficiência frio: ao chegar em"
+      },
+      "mod_frio_chegou_ar": {
+        "name": "Eficiência frio: temperatura no ar ao chegar"
+      },
+      "mod_frio_subiu": {
+        "name": "Eficiência frio: se subir para"
+      },
+      "mod_frio_subiu_ar": {
+        "name": "Eficiência frio: temperatura no ar se subir"
+      },
+      "mod_quente_chegou": {
+        "name": "Eficiência quente: ao chegar em"
+      },
+      "mod_quente_chegou_ar": {
+        "name": "Eficiência quente: temperatura no ar ao chegar"
+      },
+      "mod_quente_caiu": {
+        "name": "Eficiência quente: se cair para"
+      },
+      "mod_quente_caiu_ar": {
+        "name": "Eficiência quente: temperatura no ar se cair"
       }
     },
     "select": {
@@ -275,6 +299,54 @@
           "resfriar": "Só resfriar",
           "aquecer": "Só aquecer",
           "automatico": "Automático (frio ou quente)"
+        }
+      },
+      "mod_frio_chegou_vent": {
+        "name": "Eficiência frio: ventilador ao chegar",
+        "state": {
+          "manter": "Não mudar",
+          "auto": "Auto",
+          "quiet": "Silencioso (quiet)",
+          "low": "Baixo",
+          "medium": "Médio",
+          "med": "Médio",
+          "high": "Alto"
+        }
+      },
+      "mod_frio_subiu_vent": {
+        "name": "Eficiência frio: ventilador se subir",
+        "state": {
+          "manter": "Não mudar",
+          "auto": "Auto",
+          "quiet": "Silencioso (quiet)",
+          "low": "Baixo",
+          "medium": "Médio",
+          "med": "Médio",
+          "high": "Alto"
+        }
+      },
+      "mod_quente_chegou_vent": {
+        "name": "Eficiência quente: ventilador ao chegar",
+        "state": {
+          "manter": "Não mudar",
+          "auto": "Auto",
+          "quiet": "Silencioso (quiet)",
+          "low": "Baixo",
+          "medium": "Médio",
+          "med": "Médio",
+          "high": "Alto"
+        }
+      },
+      "mod_quente_caiu_vent": {
+        "name": "Eficiência quente: ventilador se cair",
+        "state": {
+          "manter": "Não mudar",
+          "auto": "Auto",
+          "quiet": "Silencioso (quiet)",
+          "low": "Baixo",
+          "medium": "Médio",
+          "med": "Médio",
+          "high": "Alto"
         }
       }
     },

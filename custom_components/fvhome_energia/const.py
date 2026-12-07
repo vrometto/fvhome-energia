@@ -1,6 +1,6 @@
 """Constantes da integração FV Home Energia."""
 DOMAIN = "fvhome_energia"
-VERSAO = "0.5.1"
+VERSAO = "0.5.2"
 
 URL_PADRAO = "https://app.fvhome.com.br/api/relatorio"
 
@@ -40,6 +40,19 @@ PADROES_AMBIENTE = {
     # eficiência
     "limite_frio": 23.0,          # setpoint mínimo ao resfriar
     "limite_quente": 26.0,        # setpoint máximo ao aquecer
+    # eficiência: com o ar ligado, troca ventilador e temperatura conforme a sala chega ou se afasta
+    "mod_frio_chegou": 24.0,      # resfriando, a sala chegou aqui → …
+    "mod_frio_chegou_vent": "quiet",
+    "mod_frio_chegou_ar": 24.0,
+    "mod_frio_subiu": 24.3,       # resfriando, a sala voltou a subir até aqui → …
+    "mod_frio_subiu_vent": "auto",
+    "mod_frio_subiu_ar": 22.0,
+    "mod_quente_chegou": 24.0,    # aquecendo, a sala chegou aqui → …
+    "mod_quente_chegou_vent": "quiet",
+    "mod_quente_chegou_ar": 24.0,
+    "mod_quente_caiu": 22.5,      # aquecendo, a sala voltou a cair até aqui → …
+    "mod_quente_caiu_vent": "auto",
+    "mod_quente_caiu_ar": 26.0,
     "tempo_aberta": 2,            # min com janela/porta aberta antes de desligar
     "pausa_manual": 60,           # min de pausa do conforto após ajuste no controle remoto
     "desligar_fora_horario": True,  # ao fim do horário de funcionamento, desliga os ares uma vez

@@ -34,6 +34,7 @@ INTERVALO = timedelta(seconds=60)
 RELIGAR_MIN = timedelta(minutes=3)     # proteção do compressor: não religa antes disso
 JANELA_PROPRIA = timedelta(seconds=90)  # mudança no ar logo após um comando nosso conta como nossa
 INVALIDOS = (None, STATE_UNAVAILABLE, STATE_UNKNOWN)
+ESPERA_MOD = timedelta(minutes=2)   # a sala precisa ficar 2 min na faixa antes de trocar ventilador/temperatura
 EXTRA_TODOS = 1.5   # °C além do ponto de ligar: com mais de um ar no ambiente, liga todos
 
 
@@ -95,6 +96,10 @@ def validar_limites(c: dict[str, Any]) -> str | None:
         return "O quente precisa desligar numa temperatura maior que a de ligar."
     if c.get("operacao") == "automatico" and (f("quente_desliga") >= f("frio_liga") or f("quente_liga") >= f("frio_desliga")):
         return "No automático, o quente precisa desligar abaixo de onde o frio liga, e ligar abaixo de onde o frio desliga."
+    if f("mod_frio_subiu") <= f("mod_frio_chegou"):
+        return "Eficiência no frio: o 'se subir para' precisa ser maior que o 'ao chegar em'."
+    if f("mod_quente_caiu") >= f("mod_quente_chegou"):
+        return "Eficiência no quente: o 'se cair para' precisa ser menor que o 'ao chegar em'."
     if f("limite_quente") < f("limite_frio"):
         return "O máximo do quente não pode ser menor que o mínimo do frio."
     return None
@@ -134,6 +139,9 @@ class ControladorAmbiente:
         self._desligado_em: dict[str, datetime] = {}
         self._aberta_desde: datetime | None = None
         self._desligados_por_abertura: dict[str, tuple[str, float | None]] = {}
+        self._fase: dict[str, str] = {}                         # eficiência: "chegou" | "longe" por ar
+        self._candidato: dict[str, tuple[str, datetime]] = {}
+        self._modulado: dict[str, float] = {}                   # último setpoint posto pela eficiência
         self._pronto = False
         self._visto: dict[str, tuple[str, Any]] = {}
         self._estava_no_horario: bool | None = None
@@ -284,6 +292,8 @@ class ControladorAmbiente:
         return t is None or dt_util.utcnow() - t >= RELIGAR_MIN
 
     async def _ligar(self, eid: str, hvac: str, temp: float | None) -> None:
+        self._fase.pop(eid, None)
+        self._candidato.pop(eid, None)
         self._esperado[eid] = (hvac, temp, dt_util.utcnow() + JANELA_PROPRIA)
         await self._chamar("set_hvac_mode", eid, hvac_mode=hvac)
         if temp is not None:
@@ -423,6 +433,8 @@ class ControladorAmbiente:
 
         # 4) eficiência: corrige excessos, inclusive durante a pausa do conforto
         corrigiu = await self._eficiencia(ligados) if self.eficiencia else False
+        if self.eficiencia:
+            await self._modular(temp, self._ligados())
         if not conforto:
             if corrigiu:
                 self.status = "corrigido"
@@ -465,6 +477,8 @@ class ControladorAmbiente:
             t = st.attributes.get(ATTR_TEMPERATURE)
             if t is None:
                 continue
+            if self._modulado.get(eid) is not None and abs(float(t) - self._modulado[eid]) < 0.01:
+                continue   # foi a própria eficiência que pôs essa temperatura
             if st.state == HVACMode.COOL and float(t) < self.cfg["limite_frio"]:
                 await self._ajustar(eid, st.state, float(self.cfg["limite_frio"]))
                 corrigiu = True
@@ -474,6 +488,46 @@ class ControladorAmbiente:
         if corrigiu:
             self.detalhe["ultima_correcao"] = dt_util.utcnow().isoformat()
         return corrigiu
+
+    async def _modular(self, temp: float | None, ligados: list[str]) -> None:
+        """Eficiência com o ar ligado: perto do conforto, ventilador baixo; longe, ventilador forte."""
+        for eid in list(self._fase):
+            if eid not in ligados:
+                self._fase.pop(eid, None)
+                self._candidato.pop(eid, None)
+        if temp is None:
+            return
+        agora = dt_util.utcnow()
+        for eid in ligados:
+            st = self.hass.states.get(eid)
+            c = self.cfg
+            if st.state == HVACMode.COOL:
+                lado, longe_nome = "frio", "subiu"
+                fase = "chegou" if temp <= float(c["mod_frio_chegou"]) else "longe" if temp >= float(c["mod_frio_subiu"]) else None
+            elif st.state == HVACMode.HEAT:
+                lado, longe_nome = "quente", "caiu"
+                fase = "chegou" if temp >= float(c["mod_quente_chegou"]) else "longe" if temp <= float(c["mod_quente_caiu"]) else None
+            else:
+                continue
+            if fase is None or self._fase.get(eid) == fase:
+                self._candidato.pop(eid, None)
+                continue
+            cand = self._candidato.get(eid)
+            if cand is None or cand[0] != fase:
+                cand = self._candidato[eid] = (fase, agora)
+            if agora - cand[1] < ESPERA_MOD:
+                continue
+            chave = f"mod_{lado}_{'chegou' if fase == 'chegou' else longe_nome}"
+            vent, setp = c[f"{chave}_vent"], float(c[f"{chave}_ar"])
+            if vent and vent != "manter" and st.attributes.get("fan_mode") != vent:
+                await self._chamar("set_fan_mode", eid, fan_mode=vent)
+            self._modulado[eid] = setp
+            t = st.attributes.get(ATTR_TEMPERATURE)
+            if t is None or abs(float(t) - setp) > 0.01:
+                await self._ajustar(eid, st.state, setp)
+            self._fase[eid] = fase
+            self._candidato.pop(eid, None)
+            self.detalhe["eficiencia_fase"] = fase
 
     def _direcao(self, temp: float, ligados: list[str]) -> int | None:
         """+1 resfriar, -1 aquecer, None = nada a fazer (só no automático, dentro da faixa de conforto)."""
@@ -538,8 +592,8 @@ class ControladorAmbiente:
             t = st.attributes.get(ATTR_TEMPERATURE)
             if st.state != hvac:
                 await self._ligar(eid, hvac, setp)
-            elif t is None or abs(float(t) - setp) > 0.01:
-                await self._ajustar(eid, hvac, setp)
+            elif not self.eficiencia and (t is None or abs(float(t) - setp) > 0.01):
+                await self._ajustar(eid, hvac, setp)   # com a eficiência ligada, quem ajusta é ela
 
         if quero == 0:
             self.status = "conforto_ok"
