@@ -203,6 +203,9 @@
           "sem_presenca": "Ninguém em casa",
           "geral_desligado": "Climatização da casa desligada"
         }
+      },
+      "temperatura_clima": {
+        "name": "Temperatura do cômodo"
       }
     },
     "button": {
@@ -225,6 +228,62 @@
       },
       "geral_clima": {
         "name": "Climatização da casa"
+      },
+      "desligar_fora_horario": {
+        "name": "Desligar no fim do horário"
+      }
+    },
+    "number": {
+      "frio_liga": {
+        "name": "Frio: liga acima de"
+      },
+      "frio_desliga": {
+        "name": "Frio: desliga em"
+      },
+      "ar_frio": {
+        "name": "Frio: temperatura no ar"
+      },
+      "quente_liga": {
+        "name": "Quente: liga abaixo de"
+      },
+      "quente_desliga": {
+        "name": "Quente: desliga em"
+      },
+      "ar_quente": {
+        "name": "Quente: temperatura no ar"
+      },
+      "limite_frio": {
+        "name": "Eficiência: frio mínimo"
+      },
+      "limite_quente": {
+        "name": "Eficiência: quente máximo"
+      },
+      "tempo_aberta": {
+        "name": "Janela aberta: desligar após"
+      },
+      "pausa_manual": {
+        "name": "Pausa após ajuste manual"
+      },
+      "tempo_sem_presenca": {
+        "name": "Casa vazia: desligar após"
+      }
+    },
+    "select": {
+      "operacao": {
+        "name": "Operação",
+        "state": {
+          "resfriar": "Só resfriar",
+          "aquecer": "Só aquecer",
+          "automatico": "Automático (frio ou quente)"
+        }
+      }
+    },
+    "time": {
+      "horario_inicio": {
+        "name": "Funciona a partir de"
+      },
+      "horario_fim": {
+        "name": "Funciona até"
       }
     }
   },

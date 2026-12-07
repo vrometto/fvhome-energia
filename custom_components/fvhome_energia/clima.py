@@ -20,6 +20,7 @@ from typing import Any
 from homeassistant.components.climate import HVACMode
 from homeassistant.const import ATTR_ENTITY_ID, ATTR_TEMPERATURE, STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import Context, Event, EventStateChangedData, HomeAssistant, State, callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event, async_track_time_interval
@@ -40,6 +41,24 @@ EXTRA_TODOS = 1.5   # °C além do ponto de ligar: com mais de um ar no ambiente
 class DadosClima:
     controladores: dict[str, ControladorAmbiente] = field(default_factory=dict)
     geral: bool = True   # chave "Climatização da casa"
+    hass: HomeAssistant | None = None
+    entry: Any = None
+    salvando: bool = False   # mudança feita pela página do dispositivo: salva sem recarregar
+
+    @callback
+    def salvar(self, amb_id: str, mudancas: dict[str, Any]) -> None:
+        """Grava um ajuste do cômodo nas opções da integração, sem recarregar (vale na hora)."""
+        if self.hass is None or self.entry is None:
+            return
+        ambientes = []
+        for a in self.entry.options.get("ambientes_clima", []) or []:
+            if a.get("id") == amb_id:
+                a = {**normalizar_ambiente(a), **mudancas}
+                a.pop("ligar_ao_criar", None)
+            ambientes.append(a)
+        self.salvando = True
+        self.hass.config_entries.async_update_entry(
+            self.entry, options={**self.entry.options, "ambientes_clima": ambientes})
 
     async def definir_geral(self, ligada: bool) -> None:
         self.geral = ligada
@@ -67,6 +86,20 @@ def _num(st: State | None) -> float | None:
         return None
 
 
+def validar_limites(c: dict[str, Any]) -> str | None:
+    """Mesmas regras do formulário, em texto para o usuário."""
+    f = lambda k: float(c[k])  # noqa: E731
+    if f("frio_desliga") >= f("frio_liga"):
+        return "O frio precisa desligar numa temperatura menor que a de ligar."
+    if f("quente_desliga") <= f("quente_liga"):
+        return "O quente precisa desligar numa temperatura maior que a de ligar."
+    if c.get("operacao") == "automatico" and (f("quente_desliga") >= f("frio_liga") or f("quente_liga") >= f("frio_desliga")):
+        return "No automático, o quente precisa desligar abaixo de onde o frio liga, e ligar abaixo de onde o frio desliga."
+    if f("limite_quente") < f("limite_frio"):
+        return "O máximo do quente não pode ser menor que o mínimo do frio."
+    return None
+
+
 class ControladorAmbiente:
     """Decide e comanda os ares de um ambiente."""
 
@@ -90,6 +123,7 @@ class ControladorAmbiente:
         self.modo = "conforto" if ligar else "desligado"
         self.eficiencia = ligar
         self.status = "desligado"
+        self.temperatura: float | None = None
         self.detalhe: dict[str, Any] = {}
         self.pausa_ate: datetime | None = None
 
@@ -151,6 +185,20 @@ class ControladorAmbiente:
         self.eficiencia = ligada
         if not ligada and self.modo == "desligado":
             self._desligados_por_abertura.clear()
+        self.agendar()
+
+    async def definir_cfg(self, chave: str, valor: Any) -> None:
+        """Ajuste feito na seção Configuração do dispositivo: valida, aplica na hora e salva."""
+        novo = {**self.cfg, chave: valor}
+        erro = validar_limites(novo)
+        if erro:
+            raise ServiceValidationError(erro)
+        self.cfg = novo
+        if chave == "operacao":
+            self.operacao = valor
+            self.sinal = -1 if valor == "aquecer" else +1
+        if self.dados is not None:
+            self.dados.salvar(self.id, {chave: valor})
         self.agendar()
 
     async def retomar(self) -> None:
@@ -312,6 +360,7 @@ class ControladorAmbiente:
         abertas = [a for a in self.aberturas if self._aberta(a)]
         ligados = self._ligados()
         no_horario, presente = self._no_horario(), self._presente()
+        self.temperatura = temp
         self.detalhe = {"temperatura": temp, "conforto": self.modo == "conforto", "eficiencia": self.eficiencia,
                         "operacao": self.operacao, "ares_ligados": ligados, "aberturas_abertas": abertas,
                         "no_horario": no_horario, "presenca": presente,

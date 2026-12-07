@@ -63,6 +63,20 @@ Ar novo depois: **Configurar → Adicionar ar (rápido)** — já vêm marcados 
 
 Dica para o instalador: coloque cada ar e cada sensor na área certa do Home Assistant antes — é isso que faz o resto sair sozinho.
 
+### Tudo na página do dispositivo
+
+Cada cômodo vira o dispositivo **Clima · <cômodo>**, com tudo numa tela só (como o Fully Kiosk):
+
+* **Controles:** Conforto automático, Eficiência, Retomar automático
+* **Sensores:** Status do clima, Temperatura do cômodo (a que a integração está usando)
+* **Configuração:** Operação, Frio: liga acima de / desliga em / temperatura no ar, Quente: liga abaixo de /
+  desliga em / temperatura no ar, Eficiência: frio mínimo / quente máximo, Funciona a partir de / até
+  (00:00 e 00:00 = o dia todo), Desligar no fim do horário, Janela aberta: desligar após,
+  Pausa após ajuste manual, Casa vazia: desligar após
+
+Mudou ali, vale na hora e fica salvo. Valores que não fazem sentido (ex.: desligar o frio acima de onde ele liga)
+são recusados com a explicação. A escolha dos sensores (temperatura, janelas, presença) fica em **Configurar**.
+
 ### Todas as opções
 
 Em **Configurar → Ajustar um cômodo** (ou *Adicionar cômodo com todas as opções*) cada cômodo tem:

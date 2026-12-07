@@ -3,8 +3,8 @@
 Para cada ar-condicionado:
   * cômodo = área do ar no Home Assistant (ou o nome do próprio ar, se não tiver área);
   * ares na mesma área viram um ambiente só (o primeiro escolhido é o principal);
-  * temperatura = sensor de temperatura da mesma área que não seja do próprio ar
-    (sem sensor, usa a temperatura que o próprio ar informa);
+  * temperatura = termômetro da mesma área (prefere aparelhos que também medem umidade; ignora
+    bateria, CPU, chip e sensores de diagnóstico); sem termômetro, usa a temperatura do próprio ar;
   * janelas = binary_sensor de janela da mesma área;
   * presença = zone.home;
   * já nasce com Conforto e Eficiência ligados, nos padrões da FV Home.
@@ -53,6 +53,39 @@ def _na_area(hass: HomeAssistant, area_id: str, dominio: str, classe: str, evita
     return sorted(achados)
 
 
+# palavras que denunciam "temperatura de aparelho", não do ambiente
+NAO_AMBIENTE = ("battery", "bateria", "cpu", "chip", "processor", "processador", "internal", "interna", "interno",
+                "mainboard", "gpu", "disk", "disco", "nvme", "ssd", "inverter", "inversor", "motor", "compressor",
+                "coil", "serpentina", "outdoor", "externa", "externo", "water", "agua", "água", "piscina", "pool")
+
+
+def _termometro(hass: HomeAssistant, area_id: str, evitar_device: set[str]) -> str | None:
+    """Escolhe o sensor de temperatura do cômodo; None se nenhum parecer um termômetro de ambiente."""
+    reg = er.async_get(hass)
+    candidatos = []
+    for eid in _na_area(hass, area_id, "sensor", "temperature", evitar_device):
+        ent = reg.async_get(eid)
+        if ent is None or ent.entity_category is not None:
+            continue                                        # diagnóstico/configuração: nunca é o ambiente
+        st = hass.states.get(eid)
+        texto = " ".join(filter(None, [eid, ent.original_name, ent.name, st.name if st else None])).lower()
+        if any(p in texto for p in NAO_AMBIENTE):
+            continue
+        pontos = 0
+        if ent.device_id:                                   # termômetro de verdade costuma medir umidade junto
+            irmaos = er.async_entries_for_device(reg, ent.device_id)
+            if any((i.original_device_class or i.device_class) == "humidity" for i in irmaos):
+                pontos += 2
+            if any((i.original_device_class or i.device_class) in ("power", "energy") for i in irmaos):
+                pontos -= 2                                 # tomada/medidor: temperatura do próprio aparelho
+        if "temp" in texto:
+            pontos += 1
+        if st is None or st.state in ("unavailable", "unknown"):
+            pontos -= 1
+        candidatos.append((-pontos, eid))
+    return min(candidatos)[1] if candidatos else None
+
+
 def montar_ambientes(hass: HomeAssistant, ares: list[str], existentes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Devolve a lista de ambientes com os ares novos encaixados (sem repetir ar já cadastrado)."""
     ambientes = [dict(a) for a in existentes]
@@ -80,8 +113,8 @@ def montar_ambientes(hass: HomeAssistant, ares: list[str], existentes: list[dict
         if area_id:
             amb["area_id"] = area_id
             evitar = {d for d in [_device(hass, eid)] if d}
-            if temps := _na_area(hass, area_id, "sensor", "temperature", evitar):
-                amb["temperatura"] = temps[0]
+            if temp := _termometro(hass, area_id, evitar):
+                amb["temperatura"] = temp
             if janelas := _na_area(hass, area_id, "binary_sensor", "window", evitar):
                 amb["aberturas"] = janelas
         if hass.states.get("zone.home") is not None:

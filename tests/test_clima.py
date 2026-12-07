@@ -86,7 +86,12 @@ async def test_fluxo_e_entidades(hass: HomeAssistant):
     assert hass.states.get(GERAL).state == "on"
     assert hass.states.get(STATUS).state == "desligado"
     assert hass.states.get("button.clima_sala_retomar_automatico")
-    assert not hass.states.async_entity_ids("select") and not hass.states.async_entity_ids("number")
+    # seção Configuração no próprio dispositivo
+    assert float(hass.states.get("number.clima_sala_frio_liga_acima_de").state) == 26
+    assert hass.states.get("select.clima_sala_operacao").state == "resfriar"
+    assert hass.states.get("time.clima_sala_funciona_a_partir_de").state == "00:00:00"
+    assert hass.states.get("switch.clima_sala_desligar_no_fim_do_horario").state == "on"
+    assert float(hass.states.get("sensor.clima_sala_temperatura_do_comodo").state) == 25
 
 
 async def test_conforto(hass: HomeAssistant, monkeypatch):
@@ -263,12 +268,13 @@ async def test_atualizacao_apaga_select_e_number(hass: HomeAssistant):
     from homeassistant.helpers import entity_registry as er
     entry, _ = await _montar(hass)
     reg = er.async_get(hass)
-    reg.async_get_or_create("select", DOMAIN, "velho_modo", config_entry=entry)
-    reg.async_get_or_create("number", DOMAIN, "velho_alvo", config_entry=entry)
+    velho1 = reg.async_get_or_create("select", DOMAIN, f"{entry.entry_id}_x_modo_clima", config_entry=entry).entity_id
+    velho2 = reg.async_get_or_create("number", DOMAIN, f"{entry.entry_id}_x_alvo_clima", config_entry=entry).entity_id
     await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
-    dominios = {e.domain for e in er.async_entries_for_config_entry(reg, entry.entry_id)}
-    assert "select" not in dominios and "number" not in dominios and "switch" in dominios
+    ids = {e.entity_id for e in er.async_entries_for_config_entry(reg, entry.entry_id)}
+    assert velho1 not in ids and velho2 not in ids
+    assert "number.clima_sala_frio_liga_acima_de" in ids and "select.clima_sala_operacao" in ids
 
 
 
@@ -330,3 +336,86 @@ async def test_cadastro_rapido_boom(hass: HomeAssistant, monkeypatch):
     await hass.async_block_till_done()
     nomes = [a["nome"] for a in entry.options["ambientes_clima"]]
     assert nomes == ["Sala", "Quarto", "Ar varanda"]
+
+
+
+async def test_configuracao_na_pagina_do_dispositivo(hass: HomeAssistant, monkeypatch):
+    import pytest
+    from homeassistant.exceptions import ServiceValidationError
+    monkeypatch.setattr(clima_mod, "RELIGAR_MIN", clima_mod.timedelta(0))
+    entry, _ = await _montar(hass)
+    ctl = next(iter(entry.runtime_data.controladores.values()))
+    await _ligar(hass, CONFORTO)
+    hass.states.async_set(TEMP, "25.5"); await _avaliar(hass, entry)
+    assert hass.states.get(AR1).state == "off"                    # 25,5 < 26
+    # baixa o ponto de ligar para 25 pela página do dispositivo: vale na hora, sem recarregar
+    await hass.services.async_call("number", "set_value",
+                                   {"entity_id": "number.clima_sala_frio_liga_acima_de", "value": 25}, blocking=True)
+    await hass.async_block_till_done()
+    assert next(iter(entry.runtime_data.controladores.values())) is ctl
+    await _avaliar(hass, entry)
+    assert hass.states.get(AR1).state == "cool"
+    assert entry.options["ambientes_clima"][0]["frio_liga"] == 25   # ficou salvo
+    # temperatura no ar
+    await hass.services.async_call("number", "set_value",
+                                   {"entity_id": "number.clima_sala_frio_temperatura_no_ar", "value": 24}, blocking=True)
+    await _avaliar(hass, entry)
+    assert hass.states.get(AR1).attributes["temperature"] == 24
+    # valor que não faz sentido é recusado com mensagem
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call("number", "set_value",
+                                       {"entity_id": "number.clima_sala_frio_desliga_em", "value": 30}, blocking=True)
+    assert entry.options["ambientes_clima"][0]["frio_desliga"] == 24
+    # operação e horário
+    await hass.services.async_call("select", "select_option",
+                                   {"entity_id": "select.clima_sala_operacao", "option": "automatico"}, blocking=True)
+    await hass.services.async_call("time", "set_value",
+                                   {"entity_id": "time.clima_sala_funciona_a_partir_de", "time": "09:00:00"}, blocking=True)
+    await hass.async_block_till_done()
+    a = entry.options["ambientes_clima"][0]
+    assert a["operacao"] == "automatico" and a["horario_inicio"] == "09:00:00"
+
+
+async def test_pausa_sobrevive_a_recarga(hass: HomeAssistant, monkeypatch):
+    monkeypatch.setattr(clima_mod, "RELIGAR_MIN", clima_mod.timedelta(0))
+    entry, _ = await _montar(hass)
+    await _ligar(hass, CONFORTO)
+    hass.states.async_set(TEMP, "24.5"); await _avaliar(hass, entry)
+    _ar(hass, AR1, "cool", 22); await hass.async_block_till_done(); await _avaliar(hass, entry)   # ligou na mão
+    assert hass.states.get(STATUS).state == "pausado_manual"
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    await _avaliar(hass, entry)
+    assert hass.states.get(AR1).state == "cool"                   # não desligou o ar de quem ligou na mão
+    assert hass.states.get(STATUS).state == "pausado_manual"
+
+
+async def test_termometro_ignora_bateria_e_prefere_umidade(hass: HomeAssistant):
+    from homeassistant.helpers import area_registry as ar_reg, device_registry as dr, entity_registry as er
+    from homeassistant.helpers.device_registry import DeviceInfo
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from custom_components.fvhome_energia.clima_auto import montar_ambientes
+    cfg = MockConfigEntry(domain="demo"); cfg.add_to_hass(hass)
+    areas, reg, dreg = ar_reg.async_get(hass), er.async_get(hass), dr.async_get(hass)
+    sala = areas.async_create("Sala")
+    def dev(nome):
+        d = dreg.async_get_or_create(config_entry_id=cfg.entry_id, identifiers={("demo", nome)}, name=nome)
+        dreg.async_update_device(d.id, area_id=sala.id)
+        return d.id
+    def ent(uid, classe, device):
+        e = reg.async_get_or_create("sensor", "demo", uid, suggested_object_id=uid, original_device_class=classe,
+                                    device_id=device, config_entry=cfg)
+        hass.states.async_set(e.entity_id, "20", {"device_class": classe})
+        return e.entity_id
+    tablet, echo, termo, tomada = dev("tablet"), dev("echo"), dev("termo"), dev("tomada")
+    ent("dashboard_battery_temperature", "temperature", tablet)
+    ent("echo_temperatura", "temperature", echo)
+    certo = ent("termo_temperatura", "temperature", termo)
+    ent("termo_umidade", "humidity", termo)
+    ent("tomada_temperatura", "temperature", tomada)
+    ent("tomada_potencia", "power", tomada)
+    e = reg.async_get_or_create("climate", "demo", "ar_sala", suggested_object_id="ar_sala")
+    reg.async_update_entity(e.entity_id, area_id=sala.id)
+    hass.states.async_set(e.entity_id, "off", {})
+    amb = montar_ambientes(hass, [e.entity_id], [])
+    assert amb[0]["temperatura"] == certo

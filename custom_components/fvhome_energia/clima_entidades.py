@@ -1,9 +1,16 @@
-"""Entidades da climatização: chaves (conforto, eficiência, geral), status (sensor) e retomar (botão)."""
+"""Entidades da climatização: controles, sensores e a seção Configuração de cada cômodo (tudo no dispositivo)."""
 from __future__ import annotations
 
+from datetime import datetime, time
+
 from homeassistant.components.button import ButtonEntity
-from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
+from homeassistant.components.number import NumberDeviceClass, NumberEntity, NumberMode
+from homeassistant.components.select import SelectEntity
+from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.components.switch import SwitchEntity
+from homeassistant.components.time import TimeEntity
+from homeassistant.const import EntityCategory, UnitOfTemperature, UnitOfTime
+from homeassistant.util import dt as dt_util
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.restore_state import RestoreEntity
@@ -111,13 +118,21 @@ class GeralClima(SwitchEntity, RestoreEntity):
         self.async_write_ha_state()
 
 
-class StatusClima(_Base, SensorEntity):
+class StatusClima(_Base, SensorEntity, RestoreEntity):
     _attr_device_class = SensorDeviceClass.ENUM
     _attr_options = STATUS
     _attr_icon = "mdi:home-thermometer"
 
     def __init__(self, ctl: ControladorAmbiente) -> None:
         super().__init__(ctl, "status_clima")
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        # pausa por ajuste manual sobrevive a reinício/recarga
+        ultimo = await self.async_get_last_state()
+        pausa = dt_util.parse_datetime(str(ultimo.attributes.get("pausa_ate"))) if ultimo else None
+        if pausa and pausa > dt_util.utcnow() and self.ctl.pausa_ate is None:
+            self.ctl.pausa_ate = pausa
 
     @property
     def native_value(self) -> str:
@@ -136,3 +151,125 @@ class RetomarClima(_Base, ButtonEntity):
 
     async def async_press(self) -> None:
         await self.ctl.retomar()
+
+
+class TemperaturaClima(_Base, SensorEntity):
+    """A temperatura que o cômodo está usando (sensor do cômodo ou a do próprio ar)."""
+
+    _attr_device_class = SensorDeviceClass.TEMPERATURE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+    _attr_suggested_display_precision = 1
+
+    def __init__(self, ctl: ControladorAmbiente) -> None:
+        super().__init__(ctl, "temperatura_clima")
+
+    @property
+    def native_value(self) -> float | None:
+        return self.ctl.temperatura
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        return {"origem": self.ctl.sensor_temp or (self.ctl.ares[0] if self.ctl.ares else None)}
+
+
+# ------------------------------------------------------------ Configuração
+# (chave, mínimo, máximo, passo, unidade)
+NUMEROS = [
+    ("frio_liga", 16, 35, 0.5, "°C"),
+    ("frio_desliga", 16, 35, 0.5, "°C"),
+    ("ar_frio", 16, 30, 0.5, "°C"),
+    ("quente_liga", 5, 30, 0.5, "°C"),
+    ("quente_desliga", 5, 30, 0.5, "°C"),
+    ("ar_quente", 16, 30, 0.5, "°C"),
+    ("limite_frio", 16, 30, 0.5, "°C"),
+    ("limite_quente", 16, 30, 0.5, "°C"),
+    ("tempo_aberta", 0, 60, 1, "min"),
+    ("pausa_manual", 0, 480, 5, "min"),
+    ("tempo_sem_presenca", 0, 480, 5, "min"),
+]
+ICONES = {"frio_liga": "mdi:snowflake-alert", "frio_desliga": "mdi:snowflake-off", "ar_frio": "mdi:snowflake-thermometer",
+          "quente_liga": "mdi:fire-alert", "quente_desliga": "mdi:fire-off", "ar_quente": "mdi:sun-thermometer",
+          "limite_frio": "mdi:leaf", "limite_quente": "mdi:leaf", "tempo_aberta": "mdi:window-open-variant",
+          "pausa_manual": "mdi:hand-back-right", "tempo_sem_presenca": "mdi:home-export-outline"}
+
+
+class _Config(_Base):
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(self, ctl: ControladorAmbiente, chave: str) -> None:
+        super().__init__(ctl, chave)
+        self.chave = chave
+        self._attr_icon = ICONES.get(chave)
+
+
+class NumeroClima(_Config, NumberEntity):
+    _attr_mode = NumberMode.BOX
+
+    def __init__(self, ctl: ControladorAmbiente, chave: str, mn: float, mx: float, passo: float, un: str) -> None:
+        super().__init__(ctl, chave)
+        self._attr_native_min_value, self._attr_native_max_value, self._attr_native_step = mn, mx, passo
+        if un == "°C":
+            self._attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+            self._attr_device_class = NumberDeviceClass.TEMPERATURE
+        else:
+            self._attr_native_unit_of_measurement = UnitOfTime.MINUTES
+
+    @property
+    def native_value(self) -> float:
+        return float(self.ctl.cfg[self.chave])
+
+    async def async_set_native_value(self, value: float) -> None:
+        await self.ctl.definir_cfg(self.chave, value)
+        self.async_write_ha_state()
+
+
+class OperacaoClima(_Config, SelectEntity):
+    _attr_options = ["resfriar", "aquecer", "automatico"]
+
+    def __init__(self, ctl: ControladorAmbiente) -> None:
+        super().__init__(ctl, "operacao")
+        self._attr_icon = "mdi:thermostat-auto"
+
+    @property
+    def current_option(self) -> str:
+        return self.ctl.cfg["operacao"]
+
+    async def async_select_option(self, option: str) -> None:
+        await self.ctl.definir_cfg("operacao", option)
+        self.async_write_ha_state()
+
+
+class HorarioClima(_Config, TimeEntity):
+    """Início/fim do funcionamento. Início igual ao fim (padrão 00:00 e 00:00) = o dia todo."""
+
+    def __init__(self, ctl: ControladorAmbiente, chave: str) -> None:
+        super().__init__(ctl, chave)
+        self._attr_icon = "mdi:clock-start" if chave == "horario_inicio" else "mdi:clock-end"
+
+    @property
+    def native_value(self) -> time:
+        t = dt_util.parse_time(str(self.ctl.cfg.get(self.chave) or "00:00:00"))
+        return t or time(0, 0)
+
+    async def async_set_value(self, value: time) -> None:
+        await self.ctl.definir_cfg(self.chave, value.strftime("%H:%M:%S"))
+        self.async_write_ha_state()
+
+
+class DesligarFimHorario(_Config, SwitchEntity):
+    def __init__(self, ctl: ControladorAmbiente) -> None:
+        super().__init__(ctl, "desligar_fora_horario")
+        self._attr_icon = "mdi:power-sleep"
+
+    @property
+    def is_on(self) -> bool:
+        return bool(self.ctl.cfg.get("desligar_fora_horario", True))
+
+    async def async_turn_on(self, **kwargs) -> None:
+        await self.ctl.definir_cfg("desligar_fora_horario", True)
+        self.async_write_ha_state()
+
+    async def async_turn_off(self, **kwargs) -> None:
+        await self.ctl.definir_cfg("desligar_fora_horario", False)
+        self.async_write_ha_state()

@@ -28,7 +28,7 @@ from .status import INTERVALO_STATUS, avisar_online
 
 _LOGGER = logging.getLogger(__name__)
 PLATFORMS = [Platform.SENSOR, Platform.BUTTON]
-PLATFORMS_CLIMA = [Platform.SWITCH, Platform.SENSOR, Platform.BUTTON]
+PLATFORMS_CLIMA = [Platform.SWITCH, Platform.SENSOR, Platform.BUTTON, Platform.NUMBER, Platform.SELECT, Platform.TIME]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
@@ -88,7 +88,7 @@ async def _setup_clima(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Climatização: sem token e sem portal — só controla os ares localmente."""
     from .clima import ControladorAmbiente, DadosClima
 
-    dados = DadosClima()
+    dados = DadosClima(hass=hass, entry=entry)
     for amb in entry.options.get(CONF_AMBIENTES_CLIMA, []) or []:
         dados.controladores[amb["id"]] = ControladorAmbiente(hass, entry.entry_id, amb, dados)
     entry.runtime_data = dados
@@ -105,7 +105,7 @@ async def _setup_clima(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     from homeassistant.helpers import entity_registry as er
     ent_reg = er.async_get(hass)
     for ent in er.async_entries_for_config_entry(ent_reg, entry.entry_id):
-        if ent.domain in ("select", "number"):
+        if ent.unique_id.endswith(("_modo_clima", "_alvo_clima")):
             ent_reg.async_remove(ent.entity_id)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS_CLIMA)
@@ -160,6 +160,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: FVConfigEntry) -> bool:
 
 
 async def _recarregar(hass: HomeAssistant, entry: FVConfigEntry) -> None:
+    dados = getattr(entry, "runtime_data", None)
+    if getattr(dados, "salvando", False):
+        dados.salvando = False   # ajuste feito na página do dispositivo: já está valendo, não recarrega
+        return
     await hass.config_entries.async_reload(entry.entry_id)
 
 
