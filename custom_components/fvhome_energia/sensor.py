@@ -10,7 +10,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_track_state_change_event
 
 from . import FVConfigEntry
-from .const import CONF_TENSAO_FASES, DOMAIN, SINAL_ENVIO, VERSAO
+from .const import CONF_TENSAO_FASES, CONF_TIPO, DOMAIN, SINAL_ENVIO, TIPO_CLIMA, VERSAO
 
 
 def _device(entry: FVConfigEntry) -> DeviceInfo:
@@ -21,6 +21,10 @@ def _device(entry: FVConfigEntry) -> DeviceInfo:
 
 async def async_setup_entry(hass: HomeAssistant, entry: FVConfigEntry,
                             add: AddConfigEntryEntitiesCallback) -> None:
+    if entry.data.get(CONF_TIPO) == TIPO_CLIMA:
+        from .clima_entidades import StatusClima
+        add([StatusClima(c) for c in entry.runtime_data.controladores.values()])
+        return
     ents: list[SensorEntity] = [UltimoEnvio(entry)]
     for origem in entry.options.get(CONF_TENSAO_FASES, []) or []:
         st = hass.states.get(origem)

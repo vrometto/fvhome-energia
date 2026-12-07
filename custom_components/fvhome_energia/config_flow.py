@@ -1,7 +1,8 @@
-"""Configuração pela interface: token do portal e, nas opções, os sensores extras."""
+"""Configuração pela interface: relatório (token do portal) ou climatização (livre, sem token)."""
 from __future__ import annotations
 
 import hashlib
+import uuid
 from typing import Any
 
 import aiohttp
@@ -13,6 +14,7 @@ from homeassistant.helpers import selector as sel
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import (
+    CONF_AMBIENTES_CLIMA, CONF_TIPO, CONF_TOKEN_CLIMA, PADROES_AMBIENTE, TIPO_CLIMA, TIPO_RELATORIO,
     CONF_AMBIENTES, CONF_BATERIAS, CONF_CASA, CONF_ENVIO_AUTOMATICO, CONF_STATUS_ONLINE,
     CONF_POTENCIA_CASA, CONF_SO_CONSUMO, CONF_TEMP_EXTERNA,
     CONF_TENSAO_FASES, CONF_TENSAO_NOMINAL, CONF_TOKEN, CONF_URL, DOMAIN, URL_PADRAO,
@@ -40,6 +42,23 @@ class FluxoFVHome(ConfigFlow, domain=DOMAIN):
     VERSION = 1
 
     async def async_step_user(self, entrada: dict[str, Any] | None = None) -> ConfigFlowResult:
+        return self.async_show_menu(step_id="user", menu_options=[TIPO_RELATORIO, TIPO_CLIMA])
+
+    async def async_step_clima(self, entrada: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Climatização: liberada, sem token. O campo de token fica reservado para o futuro."""
+        await self.async_set_unique_id(TIPO_CLIMA)
+        self._abort_if_unique_id_configured()
+        if entrada is not None:
+            data = {CONF_TIPO: TIPO_CLIMA}
+            if (entrada.get(CONF_TOKEN_CLIMA) or "").strip():
+                data[CONF_TOKEN_CLIMA] = entrada[CONF_TOKEN_CLIMA].strip()
+            return self.async_create_entry(title="FV Home · Climatização", data=data,
+                                           options={CONF_AMBIENTES_CLIMA: []})
+        esquema = vol.Schema({vol.Optional(CONF_TOKEN_CLIMA): sel.TextSelector(
+            sel.TextSelectorConfig(type=sel.TextSelectorType.PASSWORD))})
+        return self.async_show_form(step_id="clima", data_schema=esquema)
+
+    async def async_step_relatorio(self, entrada: dict[str, Any] | None = None) -> ConfigFlowResult:
         erros: dict[str, str] = {}
         if entrada is not None:
             token = entrada[CONF_TOKEN].strip()
@@ -58,7 +77,7 @@ class FluxoFVHome(ConfigFlow, domain=DOMAIN):
                     casa = entrada.get(CONF_CASA) or nome_portal or self.hass.config.location_name
                     return self.async_create_entry(
                         title=f"FV Home · {casa}",
-                        data={CONF_TOKEN: token, CONF_URL: url, CONF_CASA: casa},
+                        data={CONF_TIPO: TIPO_RELATORIO, CONF_TOKEN: token, CONF_URL: url, CONF_CASA: casa},
                         options={CONF_ENVIO_AUTOMATICO: True, CONF_STATUS_ONLINE: True, CONF_BATERIAS: "5,10", CONF_TENSAO_NOMINAL: "127"},
                     )
         esquema = vol.Schema({
@@ -66,12 +85,12 @@ class FluxoFVHome(ConfigFlow, domain=DOMAIN):
             vol.Optional(CONF_CASA): str,
             vol.Optional(CONF_URL, default=URL_PADRAO): sel.TextSelector(sel.TextSelectorConfig(type=sel.TextSelectorType.URL)),
         })
-        return self.async_show_form(step_id="user", data_schema=esquema, errors=erros)
+        return self.async_show_form(step_id="relatorio", data_schema=esquema, errors=erros)
 
     @staticmethod
     @callback
     def async_get_options_flow(entry: ConfigEntry) -> OptionsFlow:
-        return OpcoesFVHome()
+        return OpcoesClima() if entry.data.get(CONF_TIPO) == TIPO_CLIMA else OpcoesFVHome()
 
 
 def _ent(dominio: str, classe: str | None = None, multiplo: bool = False) -> sel.EntitySelector:
@@ -156,3 +175,104 @@ class OpcoesFVHome(OptionsFlow):
 
     async def async_step_salvar(self, entrada: dict[str, Any] | None = None) -> ConfigFlowResult:
         return self.async_create_entry(data=self.op)
+
+
+# ============================== Climatização ==================================
+def _form_ambiente(a: dict[str, Any]) -> vol.Schema:
+    """Formulário de um ambiente (novo ou edição). `a` traz os valores atuais."""
+    v = {**PADROES_AMBIENTE, **a}
+    sug = lambda k: {"suggested_value": a.get(k)}  # noqa: E731
+    temp = lambda mn, mx: sel.NumberSelector(sel.NumberSelectorConfig(  # noqa: E731
+        min=mn, max=mx, step=0.5, unit_of_measurement="°C", mode=sel.NumberSelectorMode.BOX))
+    minutos = lambda mx: sel.NumberSelector(sel.NumberSelectorConfig(  # noqa: E731
+        min=0, max=mx, step=1, unit_of_measurement="min", mode=sel.NumberSelectorMode.BOX))
+    return vol.Schema({
+        vol.Required("nome", default=a.get("nome", "")): str,
+        vol.Required("ares", description=sug("ares")): _ent("climate", multiplo=True),
+        vol.Required("temperatura", description=sug("temperatura")): _ent("sensor", "temperature"),
+        vol.Optional("aberturas", description=sug("aberturas")): sel.EntitySelector(sel.EntitySelectorConfig(
+            filter=[sel.EntityFilterSelectorConfig(domain="binary_sensor", device_class=c)
+                    for c in ("window", "door", "opening", "garage_door")], multiple=True)),
+        vol.Required("operacao", default=v["operacao"]): sel.SelectSelector(sel.SelectSelectorConfig(
+            options=["resfriar", "aquecer"], translation_key="operacao", mode=sel.SelectSelectorMode.LIST)),
+        vol.Required("alvo", default=v["alvo"]): temp(16, 30),
+        vol.Required("histerese", default=v["histerese"]): sel.NumberSelector(sel.NumberSelectorConfig(
+            min=0.5, max=3, step=0.5, unit_of_measurement="°C", mode=sel.NumberSelectorMode.BOX)),
+        vol.Required("limite_frio", default=v["limite_frio"]): temp(16, 30),
+        vol.Required("limite_quente", default=v["limite_quente"]): temp(16, 30),
+        vol.Required("tempo_aberta", default=v["tempo_aberta"]): minutos(60),
+        vol.Required("pausa_manual", default=v["pausa_manual"]): minutos(480),
+    })
+
+
+class OpcoesClima(OptionsFlow):
+    """Menu: adicionar, editar e remover ambientes de climatização."""
+
+    def __init__(self) -> None:
+        self._amb: list[dict[str, Any]] | None = None
+        self._editando: str | None = None
+
+    @property
+    def amb(self) -> list[dict[str, Any]]:
+        if self._amb is None:
+            self._amb = [dict(a) for a in self.config_entry.options.get(CONF_AMBIENTES_CLIMA, []) or []]
+        return self._amb
+
+    async def async_step_init(self, entrada: dict[str, Any] | None = None) -> ConfigFlowResult:
+        return await self.async_step_clima_menu()
+
+    async def async_step_clima_menu(self, entrada: dict[str, Any] | None = None) -> ConfigFlowResult:
+        menu = ["clima_ambiente"] + (["clima_escolher", "clima_remover"] if self.amb else []) + ["clima_salvar"]
+        nomes = ", ".join(a["nome"] for a in self.amb) or "nenhum"
+        self._editando = None
+        return self.async_show_menu(step_id="clima_menu", menu_options=menu,
+                                    description_placeholders={"ambientes": nomes})
+
+    async def async_step_clima_escolher(self, entrada: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if entrada is not None:
+            self._editando = entrada["ambiente"]
+            return await self.async_step_clima_ambiente()
+        esquema = vol.Schema({vol.Required("ambiente"): sel.SelectSelector(sel.SelectSelectorConfig(
+            options=[sel.SelectOptionDict(value=a["id"], label=a["nome"]) for a in self.amb],
+            mode=sel.SelectSelectorMode.LIST))})
+        return self.async_show_form(step_id="clima_escolher", data_schema=esquema)
+
+    async def async_step_clima_ambiente(self, entrada: dict[str, Any] | None = None) -> ConfigFlowResult:
+        atual = next((a for a in self.amb if a["id"] == self._editando), {}) if self._editando else {}
+        erros: dict[str, str] = {}
+        if entrada is not None:
+            nome = entrada["nome"].strip()
+            outros = [a for a in self.amb if a["id"] != self._editando]
+            usados = {e for a in outros for e in a.get("ares", [])}
+            if not nome:
+                erros["nome"] = "nome_vazio"
+            elif any(a["nome"].lower() == nome.lower() for a in outros):
+                erros["nome"] = "ambiente_repetido"
+            elif usados & set(entrada.get("ares", [])):
+                erros["ares"] = "ar_em_outro_ambiente"
+            elif entrada["limite_quente"] < entrada["limite_frio"]:
+                erros["limite_quente"] = "limites_invertidos"
+            else:
+                novo = {"id": atual.get("id") or uuid.uuid4().hex[:8], **entrada, "nome": nome}
+                if not novo.get("aberturas"):
+                    novo.pop("aberturas", None)
+                if atual:
+                    self._amb = [novo if a["id"] == atual["id"] else a for a in self.amb]
+                else:
+                    self.amb.append(novo)
+                return await self.async_step_clima_menu()
+        return self.async_show_form(step_id="clima_ambiente", data_schema=_form_ambiente({**atual, **(entrada or {})}),
+                                    errors=erros)
+
+    async def async_step_clima_remover(self, entrada: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if entrada is not None:
+            tirar = set(entrada.get("remover", []))
+            self._amb = [a for a in self.amb if a["id"] not in tirar]
+            return await self.async_step_clima_menu()
+        esquema = vol.Schema({vol.Optional("remover", default=[]): sel.SelectSelector(sel.SelectSelectorConfig(
+            options=[sel.SelectOptionDict(value=a["id"], label=a["nome"]) for a in self.amb],
+            multiple=True, mode=sel.SelectSelectorMode.LIST))})
+        return self.async_show_form(step_id="clima_remover", data_schema=esquema)
+
+    async def async_step_clima_salvar(self, entrada: dict[str, Any] | None = None) -> ConfigFlowResult:
+        return self.async_create_entry(data={**self.config_entry.options, CONF_AMBIENTES_CLIMA: self.amb})

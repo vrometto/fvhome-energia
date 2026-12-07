@@ -1,6 +1,6 @@
 """Constantes da integração FV Home Energia."""
 DOMAIN = "fvhome_energia"
-VERSAO = "0.3.1"
+VERSAO = "0.4.0"
 
 URL_PADRAO = "https://app.fvhome.com.br/api/relatorio"
 
@@ -19,3 +19,22 @@ CONF_STATUS_ONLINE = "status_online"      # avisar o portal a cada 5 min (casa o
 
 SERVICO_ENVIAR = "enviar_relatorio"
 SINAL_ENVIO = f"{DOMAIN}_envio_{{}}"   # formatado com o entry_id
+
+# ---- Climatização (entrada separada, sem token) ----
+CONF_TIPO = "tipo"
+TIPO_RELATORIO = "relatorio"
+TIPO_CLIMA = "clima"
+CONF_TOKEN_CLIMA = "token_clima"          # opcional; reservado para liberar o módulo no futuro
+CONF_AMBIENTES_CLIMA = "ambientes_clima"  # [{id, nome, ares, temperatura, aberturas, ...}]
+
+MODOS_CLIMA = ["desligado", "conforto"]   # a eficiência é uma chave à parte (switch)
+PADROES_AMBIENTE = {
+    "operacao": "resfriar",       # resfriar | aquecer
+    "alvo": 24.0,                 # conforto: temperatura desejada (°C)
+    "histerese": 1.0,             # conforto: folga em volta do alvo (°C)
+    "limite_frio": 23.0,          # eficiência: setpoint mínimo ao resfriar
+    "limite_quente": 25.0,        # eficiência: setpoint máximo ao aquecer
+    "tempo_aberta": 2,            # min com janela/porta aberta antes de desligar
+    "pausa_manual": 60,           # min de pausa do conforto após ajuste no controle remoto
+}
+SINAL_CLIMA = f"{DOMAIN}_clima_{{}}"     # formatado com o id do ambiente

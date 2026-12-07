@@ -1,4 +1,4 @@
-"""FV Home Energia: envia o resumo mensal do Painel de Energia ao portal FV Home."""
+"""FV Home Energia: relatório mensal ao portal FV Home e, em entrada separada, a climatização automática."""
 from __future__ import annotations
 
 import logging
@@ -20,11 +20,15 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import ConfigType
 
 from .coletor import ErroEnvio, enviar
-from .const import CONF_ENVIO_AUTOMATICO, CONF_STATUS_ONLINE, DOMAIN, SERVICO_ENVIAR, SINAL_ENVIO
+from .const import (
+    CONF_AMBIENTES_CLIMA, CONF_ENVIO_AUTOMATICO, CONF_STATUS_ONLINE, CONF_TIPO, DOMAIN, SERVICO_ENVIAR,
+    SINAL_ENVIO, TIPO_CLIMA,
+)
 from .status import INTERVALO_STATUS, avisar_online
 
 _LOGGER = logging.getLogger(__name__)
 PLATFORMS = [Platform.SENSOR, Platform.BUTTON]
+PLATFORMS_CLIMA = [Platform.SELECT, Platform.SWITCH, Platform.NUMBER, Platform.SENSOR, Platform.BUTTON]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
@@ -58,7 +62,7 @@ async def executar(hass: HomeAssistant, entry: FVConfigEntry, mes: str | None = 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     async def servico(call: ServiceCall) -> ServiceResponse:
-        entradas = hass.config_entries.async_loaded_entries(DOMAIN)
+        entradas = [e for e in hass.config_entries.async_loaded_entries(DOMAIN) if not _e_clima(e)]
         if not entradas:
             raise ServiceValidationError("A integração FV Home Energia não está configurada.")
         mes = call.data.get("mes") or None
@@ -76,7 +80,49 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
+def _e_clima(entry: ConfigEntry) -> bool:
+    return entry.data.get(CONF_TIPO) == TIPO_CLIMA
+
+
+async def _setup_clima(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Climatização: sem token e sem portal — só controla os ares localmente."""
+    from .clima import ControladorAmbiente, DadosClima
+
+    dados = DadosClima()
+    for amb in entry.options.get(CONF_AMBIENTES_CLIMA, []) or []:
+        dados.controladores[amb["id"]] = ControladorAmbiente(hass, entry.entry_id, amb)
+    entry.runtime_data = dados
+
+    # ambiente removido nas opções: apaga o dispositivo dele (e as entidades junto)
+    from homeassistant.helpers import device_registry as dr
+    dev_reg = dr.async_get(hass)
+    validos = {(DOMAIN, f"{entry.entry_id}_{i}") for i in dados.controladores}
+    for dev in dr.async_entries_for_config_entry(dev_reg, entry.entry_id):
+        if not dev.identifiers & validos:
+            dev_reg.async_update_device(dev.id, remove_config_entry_id=entry.entry_id)
+
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS_CLIMA)
+
+    @callback
+    def _iniciar(_hass: HomeAssistant) -> None:
+        for c in dados.controladores.values():
+            c.iniciar()
+
+    entry.async_on_unload(async_at_started(hass, _iniciar))
+
+    @callback
+    def _parar() -> None:
+        for c in dados.controladores.values():
+            c.parar()
+
+    entry.async_on_unload(_parar)
+    entry.async_on_unload(entry.add_update_listener(_recarregar))
+    return True
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: FVConfigEntry) -> bool:
+    if _e_clima(entry):
+        return await _setup_clima(hass, entry)
     entry.runtime_data = DadosFV()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
@@ -111,4 +157,4 @@ async def _recarregar(hass: HomeAssistant, entry: FVConfigEntry) -> None:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: FVConfigEntry) -> bool:
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS_CLIMA if _e_clima(entry) else PLATFORMS)

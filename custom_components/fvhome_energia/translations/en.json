@@ -1,7 +1,7 @@
 {
   "config": {
     "step": {
-      "user": {
+      "relatorio": {
         "title": "FV Home Energia",
         "description": "Cole o token que a FV Home enviou para a sua casa. O relatório usa as fontes já cadastradas no Painel de Energia do Home Assistant e é enviado todo dia 1.",
         "data": {
@@ -13,6 +13,24 @@
           "token": "Começa com fvh_. Fica guardado só neste Home Assistant.",
           "url": "Não mude, a não ser que a FV Home peça."
         }
+      },
+      "user": {
+        "title": "FV Home",
+        "description": "O que você quer configurar?",
+        "menu_options": {
+          "relatorio": "Relatório mensal de energia (precisa do token do portal)",
+          "clima": "Climatização automática dos ares-condicionados"
+        }
+      },
+      "clima": {
+        "title": "Climatização FV Home",
+        "description": "Controla os ares-condicionados por ambiente: conforto automático, ajuste de eficiência ou só monitorar. Não precisa de token nem de internet. Depois de adicionar, use **Configurar** para cadastrar os ambientes.",
+        "data": {
+          "token_clima": "Token de climatização (opcional)"
+        },
+        "data_description": {
+          "token_clima": "Deixe em branco. Reservado para uso futuro da FV Home."
+        }
       }
     },
     "error": {
@@ -21,7 +39,7 @@
       "sem_painel_energia": "Configure primeiro o Painel de Energia (Configurações → Painéis → Energia): pelo menos o consumo da rede."
     },
     "abort": {
-      "already_configured": "Este token já está configurado."
+      "already_configured": "Já configurado."
     }
   },
   "options": {
@@ -69,11 +87,60 @@
         "data": {
           "remover": "Ambientes para remover"
         }
+      },
+      "clima_menu": {
+        "title": "Climatização",
+        "description": "Ambientes: {ambientes}",
+        "menu_options": {
+          "clima_ambiente": "Adicionar ambiente",
+          "clima_escolher": "Editar ambiente",
+          "clima_remover": "Remover ambientes",
+          "clima_salvar": "Salvar e sair"
+        }
+      },
+      "clima_escolher": {
+        "title": "Editar ambiente",
+        "data": {
+          "ambiente": "Ambiente"
+        }
+      },
+      "clima_remover": {
+        "title": "Remover ambientes",
+        "data": {
+          "remover": "Ambientes para remover"
+        }
+      },
+      "clima_ambiente": {
+        "title": "Ambiente de climatização",
+        "description": "No dispositivo do ambiente ficam o Modo do ar (desligado ou conforto), a chave de Eficiência (independente do modo) e a Temperatura alvo, para ajustar pelo dashboard.",
+        "data": {
+          "nome": "Nome do ambiente (ex.: Sala, Quarto do casal)",
+          "ares": "Ares-condicionados do ambiente",
+          "temperatura": "Sensor de temperatura do cômodo",
+          "aberturas": "Janelas e portas (opcional)",
+          "operacao": "Operação",
+          "alvo": "Temperatura alvo inicial (conforto)",
+          "histerese": "Folga em volta do alvo",
+          "limite_frio": "Setpoint mínimo ao resfriar (eficiência)",
+          "limite_quente": "Setpoint máximo ao aquecer (eficiência)",
+          "tempo_aberta": "Desligar após janela/porta aberta por",
+          "pausa_manual": "Pausar o conforto após ajuste no controle por"
+        },
+        "data_description": {
+          "ares": "Com mais de um, o primeiro é o principal: liga primeiro e fica ligado por último.",
+          "temperatura": "Use um sensor do cômodo — o sensor interno do ar costuma errar.",
+          "histerese": "Conforto: liga quando passa do alvo + folga e desliga quando passa do alvo − folga. Acima de 2× a folga, liga todos os ares.",
+          "pausa_manual": "Se alguém mexer no controle remoto, o conforto respeita por esse tempo antes de voltar a ajustar.",
+          "limite_frio": "Com a eficiência ligada, nenhum ar fica abaixo disso — nem no conforto."
+        }
       }
     },
     "error": {
       "baterias_invalidas": "Use números separados por vírgula, ex.: 5,10",
-      "ambiente_repetido": "Já existe um ambiente com esse nome."
+      "ambiente_repetido": "Já existe um ambiente com esse nome.",
+      "nome_vazio": "Dê um nome ao ambiente.",
+      "ar_em_outro_ambiente": "Um desses ares já está em outro ambiente.",
+      "limites_invertidos": "O máximo ao aquecer não pode ser menor que o mínimo ao resfriar."
     }
   },
   "entity": {
@@ -84,6 +151,23 @@
           "ok": "Enviado",
           "erro": "Falhou"
         }
+      },
+      "status_clima": {
+        "name": "Status do clima",
+        "state": {
+          "desligado": "Sem controle",
+          "conforto_ok": "No conforto",
+          "resfriando": "Resfriando",
+          "aquecendo": "Aquecendo",
+          "pausado_manual": "Pausado (ajuste manual)",
+          "sem_temperatura": "Sem leitura de temperatura",
+          "aberta_aguardando": "Janela/porta aberta",
+          "aberta": "Desligado: janela/porta aberta",
+          "aguardando_religar": "Aguardando para religar",
+          "eficiencia_ok": "Eficiência ativa",
+          "corrigido": "Ajuste corrigido",
+          "erro": "Erro"
+        }
       }
     },
     "button": {
@@ -92,6 +176,28 @@
       },
       "reenviar_mes_anterior": {
         "name": "Reenviar mês anterior"
+      },
+      "retomar_clima": {
+        "name": "Retomar automático"
+      }
+    },
+    "select": {
+      "modo_clima": {
+        "name": "Modo do ar",
+        "state": {
+          "desligado": "Desligado (sem controle)",
+          "conforto": "Conforto automático"
+        }
+      }
+    },
+    "number": {
+      "alvo_clima": {
+        "name": "Temperatura alvo"
+      }
+    },
+    "switch": {
+      "eficiencia_clima": {
+        "name": "Ajuste automático (eficiência)"
       }
     }
   },
@@ -108,6 +214,14 @@
           "name": "Parcial",
           "description": "Envia o mês em andamento até a última hora fechada."
         }
+      }
+    }
+  },
+  "selector": {
+    "operacao": {
+      "options": {
+        "resfriar": "Resfriar",
+        "aquecer": "Aquecer"
       }
     }
   }

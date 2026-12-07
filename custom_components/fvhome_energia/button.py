@@ -6,11 +6,16 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import FVConfigEntry, executar
+from .const import CONF_TIPO, TIPO_CLIMA
 from .sensor import _device
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: FVConfigEntry,
                             add: AddConfigEntryEntitiesCallback) -> None:
+    if entry.data.get(CONF_TIPO) == TIPO_CLIMA:
+        from .clima_entidades import RetomarClima
+        add([RetomarClima(c) for c in entry.runtime_data.controladores.values()])
+        return
     add([BotaoEnvio(entry, "enviar_previa", True), BotaoEnvio(entry, "reenviar_mes_anterior", False)])
 
 
