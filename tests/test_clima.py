@@ -1,13 +1,22 @@
-"""Climatização: fluxo sem token, conforto, ajuste manual, janela aberta e eficiência."""
+"""Climatização: fluxo sem token, conforto, ajuste manual, janela, eficiência, horário, presença e chave geral."""
 from homeassistant import config_entries
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.data_entry_flow import FlowResultType
 
 from custom_components.fvhome_energia import clima as clima_mod
-from custom_components.fvhome_energia.const import DOMAIN
+from custom_components.fvhome_energia.const import DOMAIN, normalizar_ambiente
 
 AR1, AR2 = "climate.sala_ar_1", "climate.sala_ar_2"
 TEMP, JANELA = "sensor.sala_temperatura", "binary_sensor.sala_janela"
+CONFORTO = "switch.clima_sala_conforto_automatico"
+EFICIENCIA = "switch.clima_sala_eficiencia"
+GERAL = "switch.fv_home_climatizacao_climatizacao_da_casa"
+STATUS = "sensor.clima_sala_status_do_clima"
+
+AMBIENTE = {"nome": "Sala", "ares": [AR1, AR2], "temperatura": TEMP, "aberturas": [JANELA],
+            "operacao": "resfriar", "frio_liga": 26, "frio_desliga": 24, "ar_frio": 23,
+            "quente_liga": 15, "quente_desliga": 20, "ar_quente": 26, "limite_frio": 23, "limite_quente": 26,
+            "tempo_aberta": 0, "pausa_manual": 60, "desligar_fora_horario": True, "tempo_sem_presenca": 30}
 
 
 def _ar(hass, eid, estado="off", temp=24.0, ctx=None):
@@ -15,23 +24,25 @@ def _ar(hass, eid, estado="off", temp=24.0, ctx=None):
 
 
 def _servicos(hass, chamadas):
+    def ids(call):
+        e = call.data["entity_id"]
+        return e if isinstance(e, list) else [e]
+
     async def hvac(call: ServiceCall):
-        for eid in call.data["entity_id"] if isinstance(call.data["entity_id"], list) else [call.data["entity_id"]]:
+        for eid in ids(call):
             chamadas.append(("hvac", eid, call.data["hvac_mode"]))
-            st = hass.states.get(eid)
-            _ar(hass, eid, call.data["hvac_mode"], st.attributes["temperature"], call.context)
+            _ar(hass, eid, call.data["hvac_mode"], hass.states.get(eid).attributes["temperature"], call.context)
 
     async def temp(call: ServiceCall):
-        for eid in call.data["entity_id"] if isinstance(call.data["entity_id"], list) else [call.data["entity_id"]]:
+        for eid in ids(call):
             chamadas.append(("temp", eid, call.data["temperature"]))
-            st = hass.states.get(eid)
-            _ar(hass, eid, st.state, call.data["temperature"], call.context)
+            _ar(hass, eid, hass.states.get(eid).state, call.data["temperature"], call.context)
 
     hass.services.async_register("climate", "set_hvac_mode", hvac)
     hass.services.async_register("climate", "set_temperature", temp)
 
 
-async def _montar(hass: HomeAssistant):
+async def _montar(hass: HomeAssistant, **extra):
     _ar(hass, AR1); _ar(hass, AR2)
     hass.states.async_set(TEMP, "25.0", {"device_class": "temperature", "unit_of_measurement": "°C"})
     hass.states.async_set(JANELA, "off", {"device_class": "window"})
@@ -41,7 +52,6 @@ async def _montar(hass: HomeAssistant):
     r = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
     assert r["type"] is FlowResultType.MENU
     r = await hass.config_entries.flow.async_configure(r["flow_id"], {"next_step_id": "clima"})
-    assert r["type"] is FlowResultType.FORM
     r = await hass.config_entries.flow.async_configure(r["flow_id"], {})
     assert r["type"] is FlowResultType.CREATE_ENTRY
     entry = r["result"]
@@ -50,11 +60,8 @@ async def _montar(hass: HomeAssistant):
     r = await hass.config_entries.options.async_init(entry.entry_id)
     assert r["type"] is FlowResultType.MENU and r["step_id"] == "clima_menu"
     r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "clima_ambiente"})
-    r = await hass.config_entries.options.async_configure(r["flow_id"], {
-        "nome": "Sala", "ares": [AR1, AR2], "temperatura": TEMP, "aberturas": [JANELA],
-        "operacao": "resfriar", "alvo": 24, "histerese": 1, "limite_frio": 23, "limite_quente": 25,
-        "tempo_aberta": 0, "pausa_manual": 60})
-    assert r["step_id"] == "clima_menu"
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {**AMBIENTE, **extra})
+    assert r["step_id"] == "clima_menu", r.get("errors")
     r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "clima_salvar"})
     assert r["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
@@ -67,72 +74,68 @@ async def _avaliar(hass, entry):
     await hass.async_block_till_done()
 
 
+async def _ligar(hass, eid, ligar=True):
+    await hass.services.async_call("switch", "turn_on" if ligar else "turn_off", {"entity_id": eid}, blocking=True)
+
+
 async def test_fluxo_e_entidades(hass: HomeAssistant):
     entry, _ = await _montar(hass)
     assert "token" not in entry.data
-    assert hass.states.get("select.clima_sala_modo_do_ar").state == "desligado"
-    assert float(hass.states.get("number.clima_sala_temperatura_alvo").state) == 24
-    assert hass.states.get("sensor.clima_sala_status_do_clima").state == "desligado"
+    assert hass.states.get(CONFORTO).state == "off"
+    assert hass.states.get(EFICIENCIA).state == "off"
+    assert hass.states.get(GERAL).state == "on"
+    assert hass.states.get(STATUS).state == "desligado"
     assert hass.states.get("button.clima_sala_retomar_automatico")
-    assert hass.states.get("switch.clima_sala_ajuste_automatico_eficiencia").state == "off"
-    assert hass.states.get("select.clima_sala_modo_do_ar").attributes["options"] == ["desligado", "conforto"]
+    assert not hass.states.async_entity_ids("select") and not hass.states.async_entity_ids("number")
 
 
 async def test_conforto(hass: HomeAssistant, monkeypatch):
     monkeypatch.setattr(clima_mod, "RELIGAR_MIN", clima_mod.timedelta(0))
     entry, ch = await _montar(hass)
-    await hass.services.async_call("select", "select_option",
-                                   {"entity_id": "select.clima_sala_modo_do_ar", "option": "conforto"}, blocking=True)
-    # 25 °C, alvo 24, folga 1 → liga só o principal
-    await _avaliar(hass, entry)
-    assert hass.states.get(AR1).state == "cool" and hass.states.get(AR2).state == "off"
-    assert hass.states.get("sensor.clima_sala_status_do_clima").state == "resfriando"
-    # 27 °C → liga os dois
-    hass.states.async_set(TEMP, "27"); await _avaliar(hass, entry)
-    assert hass.states.get(AR2).state == "cool"
-    # 23.8 °C (abaixo do alvo) → fica só o principal
-    hass.states.async_set(TEMP, "23.8"); await _avaliar(hass, entry)
-    assert hass.states.get(AR1).state == "cool" and hass.states.get(AR2).state == "off"
-    # 22.9 °C → desliga tudo
-    hass.states.async_set(TEMP, "22.9"); await _avaliar(hass, entry)
+    await _ligar(hass, CONFORTO)
+    await _avaliar(hass, entry)                                   # 25 °C: abaixo de 26, nada
     assert hass.states.get(AR1).state == "off"
-    assert hass.states.get("sensor.clima_sala_status_do_clima").state == "conforto_ok"
-    # nossos próprios comandos não pausaram
-    assert entry.runtime_data.controladores[next(iter(entry.runtime_data.controladores))].pausa_ate is None
+    hass.states.async_set(TEMP, "26.2"); await _avaliar(hass, entry)   # passou de 26: liga o principal em 23
+    assert hass.states.get(AR1).state == "cool" and hass.states.get(AR1).attributes["temperature"] == 23
+    assert hass.states.get(AR2).state == "off"
+    assert hass.states.get(STATUS).state == "resfriando"
+    hass.states.async_set(TEMP, "27.6"); await _avaliar(hass, entry)   # 1,5 acima: liga os dois
+    assert hass.states.get(AR2).state == "cool"
+    hass.states.async_set(TEMP, "24.8"); await _avaliar(hass, entry)   # perto de desligar: só o principal
+    assert hass.states.get(AR1).state == "cool" and hass.states.get(AR2).state == "off"
+    hass.states.async_set(TEMP, "24"); await _avaliar(hass, entry)     # chegou a 24: desliga
+    assert hass.states.get(AR1).state == "off"
+    assert hass.states.get(STATUS).state == "conforto_ok"
+    ctl = next(iter(entry.runtime_data.controladores.values()))
+    assert ctl.pausa_ate is None                                  # nossos comandos não pausam
 
-    # ajuste no controle remoto → pausa
-    hass.states.async_set(TEMP, "26"); _ar(hass, AR1, "cool", 18); await hass.async_block_till_done()
+    # mexeram no controle → pausa; retomar → volta a 23
+    hass.states.async_set(TEMP, "26.5"); _ar(hass, AR1, "cool", 18); await hass.async_block_till_done()
     await _avaliar(hass, entry)
-    assert hass.states.get("sensor.clima_sala_status_do_clima").state == "pausado_manual"
-    assert hass.states.get(AR1).attributes["temperature"] == 18, ch[-4:]
-    # retomar → volta a 24
+    assert hass.states.get(STATUS).state == "pausado_manual"
+    assert hass.states.get(AR1).attributes["temperature"] == 18
     await hass.services.async_call("button", "press", {"entity_id": "button.clima_sala_retomar_automatico"}, blocking=True)
     await _avaliar(hass, entry)
-    assert hass.states.get(AR1).attributes["temperature"] == 24
+    assert hass.states.get(AR1).attributes["temperature"] == 23
 
 
 async def test_janela_e_eficiencia(hass: HomeAssistant, monkeypatch):
     monkeypatch.setattr(clima_mod, "RELIGAR_MIN", clima_mod.timedelta(0))
     entry, ch = await _montar(hass)
-    await hass.services.async_call("switch", "turn_on",
-                                   {"entity_id": "switch.clima_sala_ajuste_automatico_eficiencia"}, blocking=True)
-    assert hass.states.get("select.clima_sala_modo_do_ar").state == "desligado"
-    # morador liga em 17 °C → corrige para 23
+    await _ligar(hass, EFICIENCIA)
+    assert hass.states.get(CONFORTO).state == "off"
     _ar(hass, AR1, "cool", 17); await hass.async_block_till_done(); await _avaliar(hass, entry)
     assert hass.states.get(AR1).attributes["temperature"] == 23
-    assert hass.states.get("sensor.clima_sala_status_do_clima").state == "corrigido"
-    # abre a janela → desliga
+    assert hass.states.get(STATUS).state == "corrigido"
     hass.states.async_set(JANELA, "on", {"device_class": "window"}); await hass.async_block_till_done()
     await _avaliar(hass, entry)
-    assert hass.states.get(AR1).state == "off"
-    assert hass.states.get("sensor.clima_sala_status_do_clima").state == "aberta"
-    # fecha → devolve como estava
+    assert hass.states.get(AR1).state == "off" and hass.states.get(STATUS).state == "aberta"
     hass.states.async_set(JANELA, "off", {"device_class": "window"}); await hass.async_block_till_done()
     await _avaliar(hass, entry)
     assert hass.states.get(AR1).state == "cool" and hass.states.get(AR1).attributes["temperature"] == 23
 
 
-async def test_desligado_nao_mexe(hass: HomeAssistant):
+async def test_tudo_desligado_nao_mexe(hass: HomeAssistant):
     entry, ch = await _montar(hass)
     hass.states.async_set(TEMP, "30"); hass.states.async_set(JANELA, "on", {"device_class": "window"})
     _ar(hass, AR1, "cool", 17)
@@ -140,93 +143,52 @@ async def test_desligado_nao_mexe(hass: HomeAssistant):
     assert ch == []
 
 
-async def test_editar_remover_e_relatorio(hass: HomeAssistant):
-    entry, _ = await _montar(hass)
-    r = await hass.config_entries.options.async_init(entry.entry_id)
-    r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "clima_escolher"})
-    amb_id = entry.options["ambientes_clima"][0]["id"]
-    r = await hass.config_entries.options.async_configure(r["flow_id"], {"ambiente": amb_id})
-    assert r["step_id"] == "clima_ambiente"
-    r = await hass.config_entries.options.async_configure(r["flow_id"], {
-        "nome": "Sala de estar", "ares": [AR1], "temperatura": TEMP, "operacao": "resfriar", "alvo": 23,
-        "histerese": 1, "limite_frio": 22, "limite_quente": 25, "tempo_aberta": 2, "pausa_manual": 30})
-    r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "clima_salvar"})
-    await hass.async_block_till_done()
-    a = entry.options["ambientes_clima"]
-    assert len(a) == 1 and a[0]["id"] == amb_id and a[0]["nome"] == "Sala de estar" and a[0]["ares"] == [AR1]
-    assert hass.states.get("select.clima_sala_modo_do_ar")  # entity_id mantido (mesmo unique_id)
-
-    r = await hass.config_entries.options.async_init(entry.entry_id)
-    r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "clima_remover"})
-    r = await hass.config_entries.options.async_configure(r["flow_id"], {"remover": [amb_id]})
-    r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "clima_salvar"})
-    await hass.async_block_till_done()
-    assert hass.states.get("select.clima_sala_modo_do_ar") is None
-
-    # segunda climatização não é permitida; relatório continua pedindo token
-    r = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
-    r2 = await hass.config_entries.flow.async_configure(r["flow_id"], {"next_step_id": "clima"})
-    assert r2["type"] is FlowResultType.ABORT
-    r = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
-    r = await hass.config_entries.flow.async_configure(r["flow_id"], {"next_step_id": "relatorio"})
-    assert r["type"] is FlowResultType.FORM and "token" in r["data_schema"].schema
-
+async def test_chave_geral(hass: HomeAssistant, monkeypatch):
+    monkeypatch.setattr(clima_mod, "RELIGAR_MIN", clima_mod.timedelta(0))
+    entry, ch = await _montar(hass)
+    await _ligar(hass, CONFORTO); await _ligar(hass, EFICIENCIA)
+    await _ligar(hass, GERAL, False)
+    hass.states.async_set(TEMP, "30"); _ar(hass, AR2, "cool", 17)
+    await _avaliar(hass, entry)
+    assert ch == [] and hass.states.get(STATUS).state == "geral_desligado"
+    assert hass.states.get(CONFORTO).state == "on"                # cada ambiente guarda o que estava
+    await _ligar(hass, GERAL)
+    await _avaliar(hass, entry)
+    assert hass.states.get(AR1).state == "cool" and hass.states.get(AR2).attributes["temperature"] == 23
 
 
 async def test_conforto_com_eficiencia(hass: HomeAssistant, monkeypatch):
     monkeypatch.setattr(clima_mod, "RELIGAR_MIN", clima_mod.timedelta(0))
-    entry, ch = await _montar(hass)
-    await hass.services.async_call("select", "select_option",
-                                   {"entity_id": "select.clima_sala_modo_do_ar", "option": "conforto"}, blocking=True)
-    await hass.services.async_call("switch", "turn_on",
-                                   {"entity_id": "switch.clima_sala_ajuste_automatico_eficiencia"}, blocking=True)
-    # alvo 21 pedido no dashboard, mas a eficiência segura em 23 (limite_frio)
-    await hass.services.async_call("number", "set_value",
-                                   {"entity_id": "number.clima_sala_temperatura_alvo", "value": 21}, blocking=True)
-    hass.states.async_set(TEMP, "24.5"); await _avaliar(hass, entry)
-    assert hass.states.get(AR1).state == "cool" and hass.states.get(AR1).attributes["temperature"] == 23
-    # alguém põe 17 no controle: conforto pausa, mas a eficiência corrige mesmo assim
+    entry, _ = await _montar(hass, ar_frio=21)                    # pediu 21 no ar…
+    await _ligar(hass, CONFORTO); await _ligar(hass, EFICIENCIA)
+    hass.states.async_set(TEMP, "26.5"); await _avaliar(hass, entry)
+    assert hass.states.get(AR1).attributes["temperature"] == 23   # …a eficiência segura em 23
     _ar(hass, AR1, "cool", 17); await hass.async_block_till_done(); await _avaliar(hass, entry)
-    assert hass.states.get("sensor.clima_sala_status_do_clima").state == "pausado_manual"
-    assert hass.states.get(AR1).attributes["temperature"] == 23
-    # desligando a eficiência, o alvo volta a ser 21
-    await hass.services.async_call("switch", "turn_off",
-                                   {"entity_id": "switch.clima_sala_ajuste_automatico_eficiencia"}, blocking=True)
+    assert hass.states.get(STATUS).state == "pausado_manual"
+    assert hass.states.get(AR1).attributes["temperature"] == 23   # corrige mesmo na pausa
+    await _ligar(hass, EFICIENCIA, False)
     await hass.services.async_call("button", "press", {"entity_id": "button.clima_sala_retomar_automatico"}, blocking=True)
     await _avaliar(hass, entry)
     assert hass.states.get(AR1).attributes["temperature"] == 21
 
 
-async def _ambiente_extra(hass, entry, **extra):
-    """Troca o ambiente da Sala com opções extras (via fluxo de edição)."""
-    base = {"nome": "Sala", "ares": [AR1, AR2], "temperatura": TEMP, "operacao": "resfriar", "alvo": 24,
-            "alvo_aquecer": 20, "histerese": 1, "limite_frio": 23, "limite_quente": 25, "tempo_aberta": 0,
-            "pausa_manual": 60, "desligar_fora_horario": True, "tempo_sem_presenca": 30}
-    base.update(extra)
-    r = await hass.config_entries.options.async_init(entry.entry_id)
-    r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "clima_escolher"})
-    r = await hass.config_entries.options.async_configure(r["flow_id"], {"ambiente": entry.options["ambientes_clima"][0]["id"]})
-    r = await hass.config_entries.options.async_configure(r["flow_id"], base)
-    assert r["step_id"] == "clima_menu", r.get("errors")
-    await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "clima_salvar"})
-    await hass.async_block_till_done()
-    await hass.services.async_call("select", "select_option",
-                                   {"entity_id": "select.clima_sala_modo_do_ar", "option": "conforto"}, blocking=True)
-
-
 async def test_operacao_automatica(hass: HomeAssistant, monkeypatch):
+    """Igual à automação antiga da sala: frio liga 26/desliga 24 (ar 23), quente liga 15/desliga 20 (ar 26)."""
     monkeypatch.setattr(clima_mod, "RELIGAR_MIN", clima_mod.timedelta(0))
-    entry, _ = await _montar(hass)
-    await _ambiente_extra(hass, entry, operacao="automatico")
-    hass.states.async_set(TEMP, "22"); await _avaliar(hass, entry)      # entre 19 e 25: nada
+    entry, _ = await _montar(hass, operacao="automatico", ares=[AR1])
+    await _ligar(hass, CONFORTO)
+    hass.states.async_set(TEMP, "22"); await _avaliar(hass, entry)
     assert hass.states.get(AR1).state == "off"
-    hass.states.async_set(TEMP, "25.5"); await _avaliar(hass, entry)    # quente → frio a 24
-    assert hass.states.get(AR1).state == "cool" and hass.states.get(AR1).attributes["temperature"] == 24
-    hass.states.async_set(TEMP, "22.9"); await _avaliar(hass, entry)    # chegou → desliga
+    hass.states.async_set(TEMP, "26.1"); await _avaliar(hass, entry)
+    assert hass.states.get(AR1).state == "cool" and hass.states.get(AR1).attributes["temperature"] == 23
+    hass.states.async_set(TEMP, "24"); await _avaliar(hass, entry)
     assert hass.states.get(AR1).state == "off"
-    hass.states.async_set(TEMP, "18.5"); await _avaliar(hass, entry)    # frio → quente a 20
-    assert hass.states.get(AR1).state == "heat" and hass.states.get(AR1).attributes["temperature"] == 20
-    assert hass.states.get("sensor.clima_sala_status_do_clima").state == "aquecendo"
+    hass.states.async_set(TEMP, "14.8"); await _avaliar(hass, entry)
+    assert hass.states.get(AR1).state == "heat" and hass.states.get(AR1).attributes["temperature"] == 26
+    hass.states.async_set(TEMP, "19"); await _avaliar(hass, entry)
+    assert hass.states.get(AR1).state == "heat"                   # ainda não chegou a 20
+    hass.states.async_set(TEMP, "20"); await _avaliar(hass, entry)
+    assert hass.states.get(AR1).state == "off"
 
 
 async def test_horario_e_presenca(hass: HomeAssistant, monkeypatch, freezer):
@@ -234,27 +196,76 @@ async def test_horario_e_presenca(hass: HomeAssistant, monkeypatch, freezer):
     await hass.config.async_set_time_zone("America/Sao_Paulo")
     freezer.move_to("2026-12-07 23:50:00-03:00")
     hass.states.async_set("zone.home", "1")
-    entry, _ = await _montar(hass)
-    await _ambiente_extra(hass, entry, horario_inicio="09:00:00", horario_fim="00:00:00",
-                          presenca="zone.home", tempo_sem_presenca=30)
+    entry, _ = await _montar(hass, horario_inicio="09:00:00", horario_fim="00:00:00", presenca="zone.home")
+    await _ligar(hass, CONFORTO)
     hass.states.async_set(TEMP, "27"); await _avaliar(hass, entry)
     assert hass.states.get(AR1).state == "cool"
-    # 00:01: saiu do horário → desliga uma vez e não religa
     freezer.move_to("2026-12-08 00:01:00-03:00"); await _avaliar(hass, entry)
-    assert hass.states.get(AR1).state == "off" and hass.states.get(AR2).state == "off"
-    assert hass.states.get("sensor.clima_sala_status_do_clima").state == "fora_horario"
+    assert hass.states.get(AR1).state == "off" and hass.states.get(STATUS).state == "fora_horario"
     await _avaliar(hass, entry)
     assert hass.states.get(AR1).state == "off"
-    # 10:00 com casa vazia: não liga
     freezer.move_to("2026-12-08 10:00:00-03:00")
     hass.states.async_set("zone.home", "0"); await _avaliar(hass, entry)
-    assert hass.states.get(AR1).state == "off"
-    assert hass.states.get("sensor.clima_sala_status_do_clima").state == "sem_presenca"
-    # alguém chegou: liga
+    assert hass.states.get(AR1).state == "off" and hass.states.get(STATUS).state == "sem_presenca"
     hass.states.async_set("zone.home", "1"); await _avaliar(hass, entry)
     assert hass.states.get(AR1).state == "cool"
-    # saiu todo mundo: só desliga depois de 30 min
     hass.states.async_set("zone.home", "0"); await _avaliar(hass, entry)
     assert hass.states.get(AR1).state == "cool"
     freezer.move_to("2026-12-08 10:31:00-03:00"); await _avaliar(hass, entry)
     assert hass.states.get(AR1).state == "off"
+
+
+async def test_validacoes_e_relatorio(hass: HomeAssistant):
+    entry, _ = await _montar(hass)
+    r = await hass.config_entries.options.async_init(entry.entry_id)
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "clima_ambiente"})
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {
+        **AMBIENTE, "nome": "Quarto", "ares": ["climate.quarto"], "frio_liga": 24, "frio_desliga": 25})
+    assert r["errors"] == {"frio_desliga": "frio_invertido"}
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {
+        **AMBIENTE, "nome": "Quarto", "ares": ["climate.quarto"], "operacao": "automatico", "quente_desliga": 26.5})
+    assert r["errors"] == {"quente_desliga": "faixas_cruzadas"}
+
+    # editar mantém o id; remover apaga o dispositivo
+    r = await hass.config_entries.options.async_init(entry.entry_id)
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "clima_escolher"})
+    amb_id = entry.options["ambientes_clima"][0]["id"]
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"ambiente": amb_id})
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {**AMBIENTE, "nome": "Sala de estar", "ares": [AR1]})
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "clima_salvar"})
+    await hass.async_block_till_done()
+    a = entry.options["ambientes_clima"]
+    assert len(a) == 1 and a[0]["id"] == amb_id and a[0]["nome"] == "Sala de estar"
+    assert hass.states.get(CONFORTO)
+    r = await hass.config_entries.options.async_init(entry.entry_id)
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "clima_remover"})
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"remover": [amb_id]})
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "clima_salvar"})
+    await hass.async_block_till_done()
+    assert hass.states.get(CONFORTO) is None and hass.states.get(GERAL)
+
+    r = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    assert (await hass.config_entries.flow.async_configure(r["flow_id"], {"next_step_id": "clima"}))["type"] is FlowResultType.ABORT
+    r = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    r = await hass.config_entries.flow.async_configure(r["flow_id"], {"next_step_id": "relatorio"})
+    assert r["type"] is FlowResultType.FORM and "token" in r["data_schema"].schema
+
+
+def test_migracao_da_041():
+    antigo = {"id": "x", "nome": "Sala", "operacao": "automatico", "alvo": 25, "alvo_aquecer": 16, "histerese": 1}
+    novo = normalizar_ambiente(antigo)
+    assert (novo["frio_liga"], novo["frio_desliga"], novo["ar_frio"]) == (26, 24, 25)
+    assert (novo["quente_liga"], novo["quente_desliga"], novo["ar_quente"]) == (15, 17, 16)
+    assert "alvo" not in novo and "histerese" not in novo
+
+
+async def test_atualizacao_apaga_select_e_number(hass: HomeAssistant):
+    from homeassistant.helpers import entity_registry as er
+    entry, _ = await _montar(hass)
+    reg = er.async_get(hass)
+    reg.async_get_or_create("select", DOMAIN, "velho_modo", config_entry=entry)
+    reg.async_get_or_create("number", DOMAIN, "velho_alvo", config_entry=entry)
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    dominios = {e.domain for e in er.async_entries_for_config_entry(reg, entry.entry_id)}
+    assert "select" not in dominios and "number" not in dominios and "switch" in dominios

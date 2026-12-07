@@ -1,21 +1,18 @@
-"""Entidades da climatização: modo (select), alvo (number), status (sensor) e retomar (botão)."""
+"""Entidades da climatização: chaves (conforto, eficiência, geral), status (sensor) e retomar (botão)."""
 from __future__ import annotations
 
 from homeassistant.components.button import ButtonEntity
-from homeassistant.components.number import NumberMode, RestoreNumber
-from homeassistant.components.select import SelectEntity
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.components.switch import SwitchEntity
-from homeassistant.const import UnitOfTemperature
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.restore_state import RestoreEntity
 
-from .clima import ControladorAmbiente, device_ambiente
-from .const import MODOS_CLIMA, SINAL_CLIMA
+from .clima import ControladorAmbiente, DadosClima, device_ambiente, device_geral
+from .const import SINAL_CLIMA
 
 STATUS = ["desligado", "conforto_ok", "resfriando", "aquecendo", "pausado_manual", "sem_temperatura",
-          "aberta_aguardando", "aberta", "aguardando_religar", "eficiencia_ok", "corrigido", "fora_horario", "sem_presenca", "erro"]
+          "aberta_aguardando", "aberta", "aguardando_religar", "eficiencia_ok", "corrigido", "fora_horario", "sem_presenca", "geral_desligado", "erro"]
 
 
 class _Base(Entity):
@@ -33,28 +30,28 @@ class _Base(Entity):
                                                       self.async_write_ha_state))
 
 
-class ModoClima(_Base, SelectEntity, RestoreEntity):
-    _attr_options = MODOS_CLIMA
+class ConfortoClima(_Base, SwitchEntity, RestoreEntity):
     _attr_icon = "mdi:air-conditioner"
 
     def __init__(self, ctl: ControladorAmbiente) -> None:
-        super().__init__(ctl, "modo_clima")
+        super().__init__(ctl, "conforto_clima")
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
         ultimo = await self.async_get_last_state()
-        if ultimo and ultimo.state in MODOS_CLIMA:
-            self.ctl.modo = ultimo.state
-        elif ultimo and ultimo.state == "eficiencia":   # 0.4.0 tinha eficiência como modo
-            self.ctl.modo = "desligado"
-            self.ctl.eficiencia = True
+        if ultimo and ultimo.state in ("on", "off"):
+            self.ctl.modo = "conforto" if ultimo.state == "on" else "desligado"
 
     @property
-    def current_option(self) -> str:
-        return self.ctl.modo
+    def is_on(self) -> bool:
+        return self.ctl.modo == "conforto"
 
-    async def async_select_option(self, option: str) -> None:
-        await self.ctl.definir_modo(option)
+    async def async_turn_on(self, **kwargs) -> None:
+        await self.ctl.definir_modo("conforto")
+        self.async_write_ha_state()
+
+    async def async_turn_off(self, **kwargs) -> None:
+        await self.ctl.definir_modo("desligado")
         self.async_write_ha_state()
 
 
@@ -83,29 +80,34 @@ class EficienciaClima(_Base, SwitchEntity, RestoreEntity):
         self.async_write_ha_state()
 
 
-class AlvoClima(_Base, RestoreNumber):
-    _attr_native_min_value = 16
-    _attr_native_max_value = 30
-    _attr_native_step = 0.5
-    _attr_mode = NumberMode.BOX
-    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
-    _attr_icon = "mdi:thermometer-auto"
+class GeralClima(SwitchEntity, RestoreEntity):
+    """Chave geral: desligada, nenhum ambiente é controlado (cada um volta como estava ao religar)."""
 
-    def __init__(self, ctl: ControladorAmbiente) -> None:
-        super().__init__(ctl, "alvo_clima")
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_translation_key = "geral_clima"
+    _attr_icon = "mdi:home-thermometer-outline"
+
+    def __init__(self, entry_id: str, dados: DadosClima) -> None:
+        self.dados = dados
+        self._attr_unique_id = f"{entry_id}_geral_clima"
+        self._attr_device_info = device_geral(entry_id)
 
     async def async_added_to_hass(self) -> None:
-        await super().async_added_to_hass()
-        ultimo = await self.async_get_last_number_data()
-        if ultimo and ultimo.native_value is not None:
-            self.ctl.alvo = float(ultimo.native_value)
+        ultimo = await self.async_get_last_state()
+        if ultimo and ultimo.state in ("on", "off"):
+            self.dados.geral = ultimo.state == "on"
 
     @property
-    def native_value(self) -> float:
-        return self.ctl.alvo
+    def is_on(self) -> bool:
+        return self.dados.geral
 
-    async def async_set_native_value(self, value: float) -> None:
-        await self.ctl.definir_alvo(value)
+    async def async_turn_on(self, **kwargs) -> None:
+        await self.dados.definir_geral(True)
+        self.async_write_ha_state()
+
+    async def async_turn_off(self, **kwargs) -> None:
+        await self.dados.definir_geral(False)
         self.async_write_ha_state()
 
 

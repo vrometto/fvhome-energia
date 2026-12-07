@@ -28,7 +28,7 @@ from .status import INTERVALO_STATUS, avisar_online
 
 _LOGGER = logging.getLogger(__name__)
 PLATFORMS = [Platform.SENSOR, Platform.BUTTON]
-PLATFORMS_CLIMA = [Platform.SELECT, Platform.SWITCH, Platform.NUMBER, Platform.SENSOR, Platform.BUTTON]
+PLATFORMS_CLIMA = [Platform.SWITCH, Platform.SENSOR, Platform.BUTTON]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
@@ -90,16 +90,23 @@ async def _setup_clima(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     dados = DadosClima()
     for amb in entry.options.get(CONF_AMBIENTES_CLIMA, []) or []:
-        dados.controladores[amb["id"]] = ControladorAmbiente(hass, entry.entry_id, amb)
+        dados.controladores[amb["id"]] = ControladorAmbiente(hass, entry.entry_id, amb, dados)
     entry.runtime_data = dados
 
     # ambiente removido nas opções: apaga o dispositivo dele (e as entidades junto)
     from homeassistant.helpers import device_registry as dr
     dev_reg = dr.async_get(hass)
-    validos = {(DOMAIN, f"{entry.entry_id}_{i}") for i in dados.controladores}
+    validos = {(DOMAIN, f"{entry.entry_id}_{i}") for i in dados.controladores} | {(DOMAIN, entry.entry_id)}
     for dev in dr.async_entries_for_config_entry(dev_reg, entry.entry_id):
         if not dev.identifiers & validos:
             dev_reg.async_update_device(dev.id, remove_config_entry_id=entry.entry_id)
+
+    # 0.4.2: "Modo do ar" (select) virou chave e a "Temperatura alvo" (number) saiu — apaga as antigas
+    from homeassistant.helpers import entity_registry as er
+    ent_reg = er.async_get(hass)
+    for ent in er.async_entries_for_config_entry(ent_reg, entry.entry_id):
+        if ent.domain in ("select", "number"):
+            ent_reg.async_remove(ent.entity_id)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS_CLIMA)
 

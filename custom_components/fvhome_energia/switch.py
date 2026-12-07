@@ -1,11 +1,15 @@
-"""Plataforma switch: só a climatização usa (chave de eficiência)."""
+"""Plataforma switch: só a climatização usa (conforto, eficiência e chave geral)."""
 from __future__ import annotations
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .clima_entidades import EficienciaClima
+from .clima_entidades import ConfortoClima, EficienciaClima, GeralClima
 
 
 async def async_setup_entry(hass: HomeAssistant, entry, add: AddConfigEntryEntitiesCallback) -> None:
-    add([EficienciaClima(c) for c in entry.runtime_data.controladores.values()])
+    dados = entry.runtime_data
+    ents = [GeralClima(entry.entry_id, dados)]
+    for c in dados.controladores.values():
+        ents += [ConfortoClima(c), EficienciaClima(c)]
+    add(ents)

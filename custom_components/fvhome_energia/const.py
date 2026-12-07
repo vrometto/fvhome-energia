@@ -1,6 +1,6 @@
 """Constantes da integração FV Home Energia."""
 DOMAIN = "fvhome_energia"
-VERSAO = "0.4.1"
+VERSAO = "0.4.2"
 
 URL_PADRAO = "https://app.fvhome.com.br/api/relatorio"
 
@@ -27,17 +27,40 @@ TIPO_CLIMA = "clima"
 CONF_TOKEN_CLIMA = "token_clima"          # opcional; reservado para liberar o módulo no futuro
 CONF_AMBIENTES_CLIMA = "ambientes_clima"  # [{id, nome, ares, temperatura, aberturas, ...}]
 
-MODOS_CLIMA = ["desligado", "conforto"]   # a eficiência é uma chave à parte (switch)
 PADROES_AMBIENTE = {
     "operacao": "resfriar",       # resfriar | aquecer | automatico (escolhe frio/quente pela temperatura)
-    "alvo": 24.0,                 # conforto: temperatura desejada (°C)
-    "alvo_aquecer": 20.0,         # automático: alvo quando estiver aquecendo (°C)
-    "histerese": 1.0,             # conforto: folga em volta do alvo (°C)
-    "limite_frio": 23.0,          # eficiência: setpoint mínimo ao resfriar
-    "limite_quente": 25.0,        # eficiência: setpoint máximo ao aquecer
+    # quando ligar/desligar, pela temperatura do cômodo (°C)
+    "frio_liga": 26.0,            # passou disso → liga o frio
+    "frio_desliga": 24.0,         # chegou nisso → desliga o frio
+    "quente_liga": 15.0,          # caiu para isso → liga o quente
+    "quente_desliga": 20.0,       # chegou nisso → desliga o quente
+    # temperatura programada no ar ao ligar (°C)
+    "ar_frio": 23.0,
+    "ar_quente": 26.0,
+    # eficiência
+    "limite_frio": 23.0,          # setpoint mínimo ao resfriar
+    "limite_quente": 26.0,        # setpoint máximo ao aquecer
     "tempo_aberta": 2,            # min com janela/porta aberta antes de desligar
     "pausa_manual": 60,           # min de pausa do conforto após ajuste no controle remoto
     "desligar_fora_horario": True,  # ao fim do horário de funcionamento, desliga os ares uma vez
     "tempo_sem_presenca": 30,     # min sem ninguém em casa antes de desligar (0 = nunca)
 }
+
+
+def normalizar_ambiente(amb: dict) -> dict:
+    """Converte ambientes da 0.4.0/0.4.1 (alvo + folga) para os limites diretos da 0.4.2."""
+    a = dict(amb)
+    if "alvo" in a and "frio_liga" not in a:
+        alvo, h = float(a.pop("alvo")), float(a.pop("histerese", 1.0))
+        aq = float(a.pop("alvo_aquecer", alvo))
+        a.update(frio_liga=alvo + h, frio_desliga=alvo - h, ar_frio=alvo)
+        if a.get("operacao") == "aquecer":
+            a.update(quente_liga=alvo - h, quente_desliga=alvo + h, ar_quente=alvo)
+        else:
+            a.update(quente_liga=aq - h, quente_desliga=aq + h, ar_quente=aq)
+    for k in ("alvo", "histerese", "alvo_aquecer"):
+        a.pop(k, None)
+    return a
+
+
 SINAL_CLIMA = f"{DOMAIN}_clima_{{}}"     # formatado com o id do ambiente

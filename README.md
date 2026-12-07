@@ -47,42 +47,49 @@ Entrada separada do relatório: **Adicionar integração → FV Home Energia →
 Não precisa de token, de internet nem do Painel de Energia — tudo roda no próprio Home Assistant.
 O campo *Token de climatização* é opcional e fica reservado para uso futuro.
 
-Em **Configurar** cadastre os ambientes. Cada ambiente tem:
+Em **Configurar** cadastre um ambiente por cômodo (Sala, Quarto, Cozinha…). Cada ambiente tem:
 
-* um ou mais ares (`climate`) — o primeiro é o principal;
-* o sensor de temperatura do cômodo;
-* janelas e portas (opcional, `binary_sensor` de janela/porta/abertura);
-* operação: resfriar, aquecer ou **automático** (frio acima do alvo + folga, quente abaixo do alvo de aquecer − folga);
-* alvo inicial, folga, limites de setpoint e tempos;
-* **horário de funcionamento** (opcional, pode cruzar a meia-noite, ex.: 09:00–00:00) — fora dele o conforto não liga
-  o ar, e no fim do horário os ares são desligados uma vez (dá para desativar);
+* um ou mais ares (`climate`) — o primeiro é o principal; os outros ligam quando a temperatura
+  passa 1,5 °C do ponto de ligar;
+* o sensor de temperatura do cômodo e, opcionalmente, janelas e portas;
+* o que o ar faz: **só resfriar**, **só aquecer** ou **automático** (frio ou quente pela temperatura);
+* quando ligar e desligar, em perguntas diretas:
+
+  | Pergunta | Exemplo |
+  |---|---|
+  | Ligar o frio quando passar de | 26 °C |
+  | Desligar o frio quando chegar a | 24 °C |
+  | Temperatura programada no ar (frio) | 23 °C |
+  | Ligar o quente quando cair para | 15 °C |
+  | Desligar o quente quando chegar a | 20 °C |
+  | Temperatura programada no ar (quente) | 26 °C |
+
+* **horário de funcionamento** (opcional, pode passar da meia-noite, ex.: 09:00 até 00:00) — fora dele o
+  conforto não liga o ar, e no fim do horário os ares são desligados uma vez (dá para desativar);
 * **presença** (opcional: `zone.home`, pessoa, rastreador ou sensor) — sem ninguém em casa o conforto não liga,
   e depois do tempo configurado (padrão 30 min, 0 = nunca) os ares são desligados uma vez.
 
-Para cada ambiente a integração cria o dispositivo **Clima · <ambiente>** com:
+### Entidades
 
-| Entidade | Para quê |
-|---|---|
-| **Modo do ar** (`select`) | *Desligado* (não mexe) ou *Conforto automático* |
-| **Ajuste automático (eficiência)** (`switch`) | Liga/desliga a eficiência, independente do modo |
-| **Temperatura alvo** (`number`) | Alvo do conforto, ajustável pelo dashboard |
-| **Status do clima** (`sensor`) | O que está acontecendo agora (resfriando, pausado, janela aberta…) |
-| **Retomar automático** (`button`) | Encerra a pausa após ajuste manual |
-
-**Conforto:** liga quando o cômodo passa do alvo + folga e desliga quando passa do alvo − folga.
-Com mais de um ar, acima de 2× a folga liga todos; perto do alvo fica só o principal.
-Se alguém mexer no controle remoto, o conforto pausa pelo tempo configurado (padrão 60 min).
-
-**Ajuste automático (eficiência)** — chave independente do modo: corrige excessos —
-setpoint abaixo do mínimo ao resfriar (padrão 23 °C) ou acima do máximo ao aquecer volta ao limite.
-
-| Modo | Eficiência | Resultado |
+| Entidade | Onde | Para quê |
 |---|---|---|
-| Desligado | desligada | A integração não mexe em nada |
-| Desligado | ligada | O morador manda no ar; a FV Home só corrige excessos e cuida de janela/porta |
-| Conforto | desligada | Segura a temperatura alvo |
-| Conforto | ligada | Segura o alvo, mas nunca além dos limites; corrige excessos mesmo durante a pausa manual |
+| **Climatização da casa** (`switch`) | FV Home · Climatização | Chave geral: desligada, nenhum ambiente é controlado |
+| **Conforto automático** (`switch`) | Clima · <ambiente> | Liga/desliga o ar pela temperatura do cômodo |
+| **Eficiência** (`switch`) | Clima · <ambiente> | Corrige setpoints exagerados e cuida de janela/porta |
+| **Status do clima** (`sensor`) | Clima · <ambiente> | O que está acontecendo agora |
+| **Retomar automático** (`button`) | Clima · <ambiente> | Encerra a pausa após ajuste manual |
 
-**Janela/porta aberta** (com conforto ou eficiência ligados): depois do tempo configurado, desliga os ares do ambiente.
-Ao fechar, sem conforto os ares voltam como estavam; com conforto, ele volta a decidir sozinho.
+| Conforto | Eficiência | Resultado |
+|---|---|---|
+| desligado | desligada | A integração não mexe em nada |
+| desligado | ligada | O morador manda no ar; a FV Home só corrige excessos (ex.: 17 °C volta para 23 °C) e cuida de janela/porta |
+| ligado | desligada | Liga e desliga pelos limites do ambiente |
+| ligado | ligada | Idem, mas nunca programa além dos limites; corrige excessos mesmo durante a pausa manual |
+
+Se alguém mexer no controle remoto, o conforto pausa pelo tempo configurado (padrão 60 min).
+**Janela/porta aberta** (com conforto ou eficiência ligados): depois do tempo configurado, desliga os ares do ambiente;
+ao fechar, sem conforto os ares voltam como estavam e, com conforto, ele volta a decidir sozinho.
 Por proteção do compressor, um ar desligado pela integração só é religado depois de 3 minutos.
+
+Na atualização da 0.4.1, os ambientes antigos (alvo + folga) são convertidos sozinhos, e as entidades
+*Modo do ar* e *Temperatura alvo* dão lugar às chaves **Conforto automático** e **Eficiência**.

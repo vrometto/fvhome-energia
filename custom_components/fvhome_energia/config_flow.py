@@ -15,6 +15,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import (
     CONF_AMBIENTES_CLIMA, CONF_TIPO, CONF_TOKEN_CLIMA, PADROES_AMBIENTE, TIPO_CLIMA, TIPO_RELATORIO,
+    normalizar_ambiente,
     CONF_AMBIENTES, CONF_BATERIAS, CONF_CASA, CONF_ENVIO_AUTOMATICO, CONF_STATUS_ONLINE,
     CONF_POTENCIA_CASA, CONF_SO_CONSUMO, CONF_TEMP_EXTERNA,
     CONF_TENSAO_FASES, CONF_TENSAO_NOMINAL, CONF_TOKEN, CONF_URL, DOMAIN, URL_PADRAO,
@@ -161,6 +162,8 @@ class OpcoesFVHome(OptionsFlow):
             vol.Optional("temp_interna"): _ent("sensor", "temperature"),
             vol.Optional("climate"): _ent("climate"),
         })
+        if entrada is not None:   # erro: devolve o formulário com o que já foi digitado
+            esquema = self.add_suggested_values_to_schema(esquema, entrada)
         return self.async_show_form(step_id="ambiente_novo", data_schema=esquema, errors=erros)
 
     async def async_step_ambiente_remover(self, entrada: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -180,6 +183,7 @@ class OpcoesFVHome(OptionsFlow):
 # ============================== Climatização ==================================
 def _form_ambiente(a: dict[str, Any]) -> vol.Schema:
     """Formulário de um ambiente (novo ou edição). `a` traz os valores atuais."""
+    a = normalizar_ambiente(a)
     v = {**PADROES_AMBIENTE, **a}
     sug = lambda k: {"suggested_value": a.get(k)}  # noqa: E731
     temp = lambda mn, mx: sel.NumberSelector(sel.NumberSelectorConfig(  # noqa: E731
@@ -195,10 +199,12 @@ def _form_ambiente(a: dict[str, Any]) -> vol.Schema:
                     for c in ("window", "door", "opening", "garage_door")], multiple=True)),
         vol.Required("operacao", default=v["operacao"]): sel.SelectSelector(sel.SelectSelectorConfig(
             options=["resfriar", "aquecer", "automatico"], translation_key="operacao", mode=sel.SelectSelectorMode.LIST)),
-        vol.Required("alvo", default=v["alvo"]): temp(16, 30),
-        vol.Required("alvo_aquecer", default=v["alvo_aquecer"]): temp(10, 30),
-        vol.Required("histerese", default=v["histerese"]): sel.NumberSelector(sel.NumberSelectorConfig(
-            min=0.5, max=3, step=0.5, unit_of_measurement="°C", mode=sel.NumberSelectorMode.BOX)),
+        vol.Required("frio_liga", default=v["frio_liga"]): temp(16, 35),
+        vol.Required("frio_desliga", default=v["frio_desliga"]): temp(16, 35),
+        vol.Required("ar_frio", default=v["ar_frio"]): temp(16, 30),
+        vol.Required("quente_liga", default=v["quente_liga"]): temp(5, 30),
+        vol.Required("quente_desliga", default=v["quente_desliga"]): temp(5, 30),
+        vol.Required("ar_quente", default=v["ar_quente"]): temp(16, 30),
         vol.Required("limite_frio", default=v["limite_frio"]): temp(16, 30),
         vol.Required("limite_quente", default=v["limite_quente"]): temp(16, 30),
         vol.Required("tempo_aberta", default=v["tempo_aberta"]): minutos(60),
@@ -260,8 +266,13 @@ class OpcoesClima(OptionsFlow):
                 erros["ares"] = "ar_em_outro_ambiente"
             elif entrada["limite_quente"] < entrada["limite_frio"]:
                 erros["limite_quente"] = "limites_invertidos"
-            elif entrada["operacao"] == "automatico" and entrada["alvo_aquecer"] >= entrada["alvo"]:
-                erros["alvo_aquecer"] = "alvos_invertidos"
+            elif entrada["frio_desliga"] >= entrada["frio_liga"]:
+                erros["frio_desliga"] = "frio_invertido"
+            elif entrada["quente_desliga"] <= entrada["quente_liga"]:
+                erros["quente_desliga"] = "quente_invertido"
+            elif entrada["operacao"] == "automatico" and (entrada["quente_desliga"] >= entrada["frio_liga"]
+                                                          or entrada["quente_liga"] >= entrada["frio_desliga"]):
+                erros["quente_desliga"] = "faixas_cruzadas"
             elif bool(entrada.get("horario_inicio")) != bool(entrada.get("horario_fim")):
                 erros["horario_fim"] = "horario_incompleto"
             else:

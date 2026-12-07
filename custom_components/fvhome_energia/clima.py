@@ -2,10 +2,11 @@
 
 Independente do relatório de energia (não usa token nem o portal). Cada ambiente tem:
   * um ou mais ares (entidades climate), um sensor de temperatura e, opcionalmente, janelas/portas;
-  * um modo (select): desligado (não mexe) ou conforto (segura a temperatura alvo);
+  * uma chave de conforto (switch): liga/desliga o ar pela temperatura do cômodo;
   * uma chave de eficiência (switch), independente do modo: corrige setpoints exagerados e
     desliga os ares com janela/porta aberta;
-  * temperatura alvo (number), status (sensor) e botão para retomar o automático.
+  * status (sensor) e botão para retomar o automático.
+Uma chave geral (Climatização da casa) pausa todos os ambientes de uma vez.
 """
 from __future__ import annotations
 
@@ -24,7 +25,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event, async_track_time_interval
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN, PADROES_AMBIENTE, SINAL_CLIMA, VERSAO
+from .const import DOMAIN, PADROES_AMBIENTE, SINAL_CLIMA, VERSAO, normalizar_ambiente
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -32,11 +33,23 @@ INTERVALO = timedelta(seconds=60)
 RELIGAR_MIN = timedelta(minutes=3)     # proteção do compressor: não religa antes disso
 JANELA_PROPRIA = timedelta(seconds=90)  # mudança no ar logo após um comando nosso conta como nossa
 INVALIDOS = (None, STATE_UNAVAILABLE, STATE_UNKNOWN)
+EXTRA_TODOS = 1.5   # °C além do ponto de ligar: com mais de um ar no ambiente, liga todos
 
 
 @dataclass
 class DadosClima:
     controladores: dict[str, ControladorAmbiente] = field(default_factory=dict)
+    geral: bool = True   # chave "Climatização da casa"
+
+    async def definir_geral(self, ligada: bool) -> None:
+        self.geral = ligada
+        for c in self.controladores.values():
+            c.agendar()
+
+
+def device_geral(entry_id: str) -> DeviceInfo:
+    return DeviceInfo(identifiers={(DOMAIN, entry_id)}, name="FV Home · Climatização", manufacturer="FV Home",
+                      model="Climatização automática", sw_version=VERSAO)
 
 
 def device_ambiente(entry_id: str, amb: dict) -> DeviceInfo:
@@ -57,9 +70,12 @@ def _num(st: State | None) -> float | None:
 class ControladorAmbiente:
     """Decide e comanda os ares de um ambiente."""
 
-    def __init__(self, hass: HomeAssistant, entry_id: str, cfg: dict[str, Any]) -> None:
+    def __init__(self, hass: HomeAssistant, entry_id: str, cfg: dict[str, Any],
+                 dados: DadosClima | None = None) -> None:
         self.hass = hass
         self.entry_id = entry_id
+        self.dados = dados
+        cfg = normalizar_ambiente(cfg)
         self.cfg = {**PADROES_AMBIENTE, **cfg}
         self.id: str = cfg["id"]
         self.nome: str = cfg["nome"]
@@ -72,7 +88,6 @@ class ControladorAmbiente:
 
         self.modo = "desligado"
         self.eficiencia = False
-        self.alvo = float(self.cfg["alvo"])
         self.status = "desligado"
         self.detalhe: dict[str, Any] = {}
         self.pausa_ate: datetime | None = None
@@ -137,10 +152,6 @@ class ControladorAmbiente:
             self._desligados_por_abertura.clear()
         self.agendar()
 
-    async def definir_alvo(self, alvo: float) -> None:
-        self.alvo = alvo
-        self.agendar()
-
     async def retomar(self) -> None:
         self.pausa_ate = None
         self.agendar()
@@ -177,6 +188,8 @@ class ControladorAmbiente:
             self._visto[eid] = atual
             if visto is None or visto == atual or self._e_nosso(eid, st, visto):
                 continue
+            if self.dados is not None and not self.dados.geral:
+                continue   # com a chave geral desligada, mexer no ar não gera pausa
             if self.modo == "conforto":
                 self.pausa_ate = dt_util.utcnow() + timedelta(minutes=float(self.cfg["pausa_manual"]))
                 _LOGGER.debug("Clima %s: ajuste manual em %s, pausa até %s", self.nome, eid, self.pausa_ate)
@@ -227,7 +240,7 @@ class ControladorAmbiente:
         if temp is not None:
             await self._chamar("set_temperature", eid, temperature=temp)
 
-    async def _setpoint(self, eid: str, hvac: str, temp: float) -> None:
+    async def _ajustar(self, eid: str, hvac: str, temp: float) -> None:
         self._esperado[eid] = (hvac, temp, dt_util.utcnow() + JANELA_PROPRIA)
         await self._chamar("set_temperature", eid, temperature=temp)
 
@@ -285,7 +298,7 @@ class ControladorAmbiente:
         abertas = [a for a in self.aberturas if self._aberta(a)]
         ligados = self._ligados()
         no_horario, presente = self._no_horario(), self._presente()
-        self.detalhe = {"temperatura": temp, "alvo": self._alvo_efetivo(self.sinal), "eficiencia": self.eficiencia,
+        self.detalhe = {"temperatura": temp, "conforto": self.modo == "conforto", "eficiencia": self.eficiencia,
                         "operacao": self.operacao, "ares_ligados": ligados, "aberturas_abertas": abertas,
                         "no_horario": no_horario, "presenca": presente,
                         "pausa_ate": self.pausa_ate.isoformat() if self.pausa_ate else None}
@@ -293,6 +306,9 @@ class ControladorAmbiente:
         conforto = self.modo == "conforto"
         saiu_do_horario = self._estava_no_horario is True and not no_horario
         self._estava_no_horario = no_horario
+        if self.dados is not None and not self.dados.geral:
+            self.status = "geral_desligado"
+            return
         if not conforto and not self.eficiencia:
             self.status = "desligado"
             return
@@ -371,19 +387,13 @@ class ControladorAmbiente:
             return
         await self._conforto(temp, ligados)
 
-    def _alvo_base(self, sinal: int) -> float:
-        if self.operacao == "automatico" and sinal < 0:
-            return float(self.cfg["alvo_aquecer"])
-        return self.alvo
-
-    def _alvo_efetivo(self, sinal: int) -> float:
-        """Com a eficiência ligada, o alvo do conforto respeita os limites (ex.: nunca abaixo de 23 °C)."""
-        alvo = self._alvo_base(sinal)
-        if not self.eficiencia:
-            return alvo
+    def _setpoint(self, sinal: int) -> float:
+        """Temperatura programada no ar; com a eficiência ligada respeita os limites (ex.: nunca abaixo de 23 °C)."""
         if sinal > 0:
-            return max(alvo, float(self.cfg["limite_frio"]))
-        return min(alvo, float(self.cfg["limite_quente"]))
+            t = float(self.cfg["ar_frio"])
+            return max(t, float(self.cfg["limite_frio"])) if self.eficiencia else t
+        t = float(self.cfg["ar_quente"])
+        return min(t, float(self.cfg["limite_quente"])) if self.eficiencia else t
 
     async def _eficiencia(self, ligados: list[str]) -> bool:
         corrigiu = False
@@ -393,10 +403,10 @@ class ControladorAmbiente:
             if t is None:
                 continue
             if st.state == HVACMode.COOL and float(t) < self.cfg["limite_frio"]:
-                await self._setpoint(eid, st.state, float(self.cfg["limite_frio"]))
+                await self._ajustar(eid, st.state, float(self.cfg["limite_frio"]))
                 corrigiu = True
             elif st.state == HVACMode.HEAT and float(t) > self.cfg["limite_quente"]:
-                await self._setpoint(eid, st.state, float(self.cfg["limite_quente"]))
+                await self._ajustar(eid, st.state, float(self.cfg["limite_quente"]))
                 corrigiu = True
         if corrigiu:
             self.detalhe["ultima_correcao"] = dt_util.utcnow().isoformat()
@@ -413,52 +423,60 @@ class ControladorAmbiente:
             return +1
         if HVACMode.HEAT in modos:
             return -1
-        h = float(self.cfg["histerese"])
-        if temp >= self._alvo_efetivo(+1) + h:
+        if temp >= float(self.cfg["frio_liga"]):
             return +1
-        if temp <= self._alvo_efetivo(-1) - h:
+        if temp <= float(self.cfg["quente_liga"]):
             return -1
         return None
+
+    def _quantos(self, sinal: int, temp: float, ligados: list[str], disponiveis: list[str]) -> int:
+        """Quantos ares devem ficar ligados, pelos limites de ligar/desligar do ambiente."""
+        if sinal > 0:
+            liga, desliga = float(self.cfg["frio_liga"]), float(self.cfg["frio_desliga"])
+            d = temp                      # quanto maior, mais precisa de frio
+        else:
+            liga, desliga = -float(self.cfg["quente_liga"]), -float(self.cfg["quente_desliga"])
+            d = -temp                     # espelha o quente para usar a mesma régua
+        meio = (liga + desliga) / 2
+        if d <= desliga:
+            return 0                                  # chegou: desliga
+        if d >= liga + EXTRA_TODOS:
+            return len(disponiveis)                   # muito longe: todos
+        if d >= liga:
+            return max(1, len(ligados))               # passou do ponto de ligar: pelo menos um
+        if d <= meio:
+            return min(len(ligados), 1)               # já perto de desligar: só o principal
+        return len(ligados)                           # no meio do caminho: mantém
 
     async def _conforto(self, temp: float, ligados: list[str]) -> None:
         sinal = self._direcao(temp, ligados)
         if sinal is None:
-            # automático entre os dois alvos: ninguém precisa de ar (desliga o que sobrou em outro modo)
+            # automático entre os limites: ninguém precisa de ar (desliga o que sobrou em outro modo)
             for eid in ligados:
                 await self._desligar(eid)
             self.status = "conforto_ok"
             return
         self.sinal = sinal
         hvac = HVACMode.COOL if sinal > 0 else HVACMode.HEAT
-        h = float(self.cfg["histerese"])
-        alvo = self._alvo_efetivo(sinal)
-        self.detalhe["alvo"] = alvo
-        desvio = sinal * (temp - alvo)   # > 0: precisa climatizar
+        setp = self._setpoint(sinal)
+        self.detalhe["temperatura_no_ar"] = setp
         disponiveis = self._disponiveis()
-        if desvio >= 2 * h:
-            quero = len(disponiveis)                          # muito longe: todos
-        elif desvio >= h:
-            quero = max(1, len(ligados))                      # longe: pelo menos um
-        elif desvio > -h:
-            # perto do alvo: segura com o que está ligado; já passou do alvo → deixa só um
-            quero = min(len(ligados), 1) if desvio <= 0 else len(ligados)
-        else:
-            quero = 0                                         # passou da folga: desliga
+        quero = self._quantos(sinal, temp, ligados, disponiveis)
 
         # liga na ordem cadastrada (o 1º ar é o principal), desliga do último para o primeiro
         for eid in [e for e in disponiveis if e not in ligados][: max(0, quero - len(ligados))]:
             if self._pode_ligar(eid):
-                await self._ligar(eid, hvac, alvo)
+                await self._ligar(eid, hvac, setp)
         for eid in list(reversed(ligados))[: max(0, len(ligados) - quero)]:
             await self._desligar(eid)
-        # quem continua ligado fica no modo e no alvo certos
+        # quem continua ligado fica no modo e na temperatura certos
         for eid in self._ligados():
             st = self.hass.states.get(eid)
             t = st.attributes.get(ATTR_TEMPERATURE)
             if st.state != hvac:
-                await self._ligar(eid, hvac, alvo)
-            elif t is None or abs(float(t) - alvo) > 0.01:
-                await self._setpoint(eid, hvac, alvo)
+                await self._ligar(eid, hvac, setp)
+            elif t is None or abs(float(t) - setp) > 0.01:
+                await self._ajustar(eid, hvac, setp)
 
         if quero == 0:
             self.status = "conforto_ok"
