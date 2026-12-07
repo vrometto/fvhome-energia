@@ -15,7 +15,7 @@ from .clima import ControladorAmbiente, device_ambiente
 from .const import MODOS_CLIMA, SINAL_CLIMA
 
 STATUS = ["desligado", "conforto_ok", "resfriando", "aquecendo", "pausado_manual", "sem_temperatura",
-          "aberta_aguardando", "aberta", "aguardando_religar", "eficiencia_ok", "corrigido", "erro"]
+          "aberta_aguardando", "aberta", "aguardando_religar", "eficiencia_ok", "corrigido", "fora_horario", "sem_presenca", "erro"]
 
 
 class _Base(Entity):

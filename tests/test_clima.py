@@ -195,3 +195,66 @@ async def test_conforto_com_eficiencia(hass: HomeAssistant, monkeypatch):
     await hass.services.async_call("button", "press", {"entity_id": "button.clima_sala_retomar_automatico"}, blocking=True)
     await _avaliar(hass, entry)
     assert hass.states.get(AR1).attributes["temperature"] == 21
+
+
+async def _ambiente_extra(hass, entry, **extra):
+    """Troca o ambiente da Sala com opções extras (via fluxo de edição)."""
+    base = {"nome": "Sala", "ares": [AR1, AR2], "temperatura": TEMP, "operacao": "resfriar", "alvo": 24,
+            "alvo_aquecer": 20, "histerese": 1, "limite_frio": 23, "limite_quente": 25, "tempo_aberta": 0,
+            "pausa_manual": 60, "desligar_fora_horario": True, "tempo_sem_presenca": 30}
+    base.update(extra)
+    r = await hass.config_entries.options.async_init(entry.entry_id)
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "clima_escolher"})
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"ambiente": entry.options["ambientes_clima"][0]["id"]})
+    r = await hass.config_entries.options.async_configure(r["flow_id"], base)
+    assert r["step_id"] == "clima_menu", r.get("errors")
+    await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "clima_salvar"})
+    await hass.async_block_till_done()
+    await hass.services.async_call("select", "select_option",
+                                   {"entity_id": "select.clima_sala_modo_do_ar", "option": "conforto"}, blocking=True)
+
+
+async def test_operacao_automatica(hass: HomeAssistant, monkeypatch):
+    monkeypatch.setattr(clima_mod, "RELIGAR_MIN", clima_mod.timedelta(0))
+    entry, _ = await _montar(hass)
+    await _ambiente_extra(hass, entry, operacao="automatico")
+    hass.states.async_set(TEMP, "22"); await _avaliar(hass, entry)      # entre 19 e 25: nada
+    assert hass.states.get(AR1).state == "off"
+    hass.states.async_set(TEMP, "25.5"); await _avaliar(hass, entry)    # quente → frio a 24
+    assert hass.states.get(AR1).state == "cool" and hass.states.get(AR1).attributes["temperature"] == 24
+    hass.states.async_set(TEMP, "22.9"); await _avaliar(hass, entry)    # chegou → desliga
+    assert hass.states.get(AR1).state == "off"
+    hass.states.async_set(TEMP, "18.5"); await _avaliar(hass, entry)    # frio → quente a 20
+    assert hass.states.get(AR1).state == "heat" and hass.states.get(AR1).attributes["temperature"] == 20
+    assert hass.states.get("sensor.clima_sala_status_do_clima").state == "aquecendo"
+
+
+async def test_horario_e_presenca(hass: HomeAssistant, monkeypatch, freezer):
+    monkeypatch.setattr(clima_mod, "RELIGAR_MIN", clima_mod.timedelta(0))
+    await hass.config.async_set_time_zone("America/Sao_Paulo")
+    freezer.move_to("2026-12-07 23:50:00-03:00")
+    hass.states.async_set("zone.home", "1")
+    entry, _ = await _montar(hass)
+    await _ambiente_extra(hass, entry, horario_inicio="09:00:00", horario_fim="00:00:00",
+                          presenca="zone.home", tempo_sem_presenca=30)
+    hass.states.async_set(TEMP, "27"); await _avaliar(hass, entry)
+    assert hass.states.get(AR1).state == "cool"
+    # 00:01: saiu do horário → desliga uma vez e não religa
+    freezer.move_to("2026-12-08 00:01:00-03:00"); await _avaliar(hass, entry)
+    assert hass.states.get(AR1).state == "off" and hass.states.get(AR2).state == "off"
+    assert hass.states.get("sensor.clima_sala_status_do_clima").state == "fora_horario"
+    await _avaliar(hass, entry)
+    assert hass.states.get(AR1).state == "off"
+    # 10:00 com casa vazia: não liga
+    freezer.move_to("2026-12-08 10:00:00-03:00")
+    hass.states.async_set("zone.home", "0"); await _avaliar(hass, entry)
+    assert hass.states.get(AR1).state == "off"
+    assert hass.states.get("sensor.clima_sala_status_do_clima").state == "sem_presenca"
+    # alguém chegou: liga
+    hass.states.async_set("zone.home", "1"); await _avaliar(hass, entry)
+    assert hass.states.get(AR1).state == "cool"
+    # saiu todo mundo: só desliga depois de 30 min
+    hass.states.async_set("zone.home", "0"); await _avaliar(hass, entry)
+    assert hass.states.get(AR1).state == "cool"
+    freezer.move_to("2026-12-08 10:31:00-03:00"); await _avaliar(hass, entry)
+    assert hass.states.get(AR1).state == "off"

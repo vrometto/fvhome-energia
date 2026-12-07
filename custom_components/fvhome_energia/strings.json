@@ -119,19 +119,30 @@
           "temperatura": "Sensor de temperatura do cômodo",
           "aberturas": "Janelas e portas (opcional)",
           "operacao": "Operação",
-          "alvo": "Temperatura alvo inicial (conforto)",
+          "alvo": "Temperatura alvo (conforto; no automático, alvo ao resfriar)",
           "histerese": "Folga em volta do alvo",
           "limite_frio": "Setpoint mínimo ao resfriar (eficiência)",
           "limite_quente": "Setpoint máximo ao aquecer (eficiência)",
           "tempo_aberta": "Desligar após janela/porta aberta por",
-          "pausa_manual": "Pausar o conforto após ajuste no controle por"
+          "pausa_manual": "Pausar o conforto após ajuste no controle por",
+          "alvo_aquecer": "Alvo ao aquecer (só no automático)",
+          "horario_inicio": "Horário de funcionamento: início (opcional)",
+          "horario_fim": "Horário de funcionamento: fim (opcional)",
+          "desligar_fora_horario": "Desligar os ares quando o horário acabar",
+          "presenca": "Presença (opcional)",
+          "tempo_sem_presenca": "Desligar com a casa vazia após"
         },
         "data_description": {
           "ares": "Com mais de um, o primeiro é o principal: liga primeiro e fica ligado por último.",
           "temperatura": "Use um sensor do cômodo — o sensor interno do ar costuma errar.",
           "histerese": "Conforto: liga quando passa do alvo + folga e desliga quando passa do alvo − folga. Acima de 2× a folga, liga todos os ares.",
           "pausa_manual": "Se alguém mexer no controle remoto, o conforto respeita por esse tempo antes de voltar a ajustar.",
-          "limite_frio": "Com a eficiência ligada, nenhum ar fica abaixo disso — nem no conforto."
+          "limite_frio": "Com a eficiência ligada, nenhum ar fica abaixo disso — nem no conforto.",
+          "operacao": "Automático: liga no frio acima do alvo + folga e no quente abaixo do alvo de aquecer − folga; entre os dois, fica desligado.",
+          "horario_inicio": "Fora do horário o conforto não liga o ar. Pode cruzar a meia-noite (ex.: 09:00 até 00:00). Deixe vazio para funcionar o dia todo.",
+          "desligar_fora_horario": "Desliga uma vez, no fim do horário. Se alguém religar depois, a integração respeita.",
+          "presenca": "Zona (ex.: zone.home), pessoa, rastreador ou sensor. Sem ninguém em casa o conforto não liga o ar.",
+          "tempo_sem_presenca": "0 = nunca desliga por casa vazia (só deixa de ligar). Vale também com só a eficiência ligada."
         }
       }
     },
@@ -140,7 +151,9 @@
       "ambiente_repetido": "Já existe um ambiente com esse nome.",
       "nome_vazio": "Dê um nome ao ambiente.",
       "ar_em_outro_ambiente": "Um desses ares já está em outro ambiente.",
-      "limites_invertidos": "O máximo ao aquecer não pode ser menor que o mínimo ao resfriar."
+      "limites_invertidos": "O máximo ao aquecer não pode ser menor que o mínimo ao resfriar.",
+      "alvos_invertidos": "No automático, o alvo de aquecer precisa ser menor que o alvo de resfriar.",
+      "horario_incompleto": "Preencha início e fim, ou deixe os dois vazios."
     }
   },
   "entity": {
@@ -166,7 +179,9 @@
           "aguardando_religar": "Aguardando para religar",
           "eficiencia_ok": "Eficiência ativa",
           "corrigido": "Ajuste corrigido",
-          "erro": "Erro"
+          "erro": "Erro",
+          "fora_horario": "Fora do horário",
+          "sem_presenca": "Ninguém em casa"
         }
       }
     },
@@ -221,7 +236,8 @@
     "operacao": {
       "options": {
         "resfriar": "Resfriar",
-        "aquecer": "Aquecer"
+        "aquecer": "Aquecer",
+        "automatico": "Automático (frio ou quente pela temperatura)"
       }
     }
   }

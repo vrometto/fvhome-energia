@@ -194,14 +194,22 @@ def _form_ambiente(a: dict[str, Any]) -> vol.Schema:
             filter=[sel.EntityFilterSelectorConfig(domain="binary_sensor", device_class=c)
                     for c in ("window", "door", "opening", "garage_door")], multiple=True)),
         vol.Required("operacao", default=v["operacao"]): sel.SelectSelector(sel.SelectSelectorConfig(
-            options=["resfriar", "aquecer"], translation_key="operacao", mode=sel.SelectSelectorMode.LIST)),
+            options=["resfriar", "aquecer", "automatico"], translation_key="operacao", mode=sel.SelectSelectorMode.LIST)),
         vol.Required("alvo", default=v["alvo"]): temp(16, 30),
+        vol.Required("alvo_aquecer", default=v["alvo_aquecer"]): temp(10, 30),
         vol.Required("histerese", default=v["histerese"]): sel.NumberSelector(sel.NumberSelectorConfig(
             min=0.5, max=3, step=0.5, unit_of_measurement="°C", mode=sel.NumberSelectorMode.BOX)),
         vol.Required("limite_frio", default=v["limite_frio"]): temp(16, 30),
         vol.Required("limite_quente", default=v["limite_quente"]): temp(16, 30),
         vol.Required("tempo_aberta", default=v["tempo_aberta"]): minutos(60),
         vol.Required("pausa_manual", default=v["pausa_manual"]): minutos(480),
+        vol.Optional("horario_inicio", description=sug("horario_inicio")): sel.TimeSelector(),
+        vol.Optional("horario_fim", description=sug("horario_fim")): sel.TimeSelector(),
+        vol.Required("desligar_fora_horario", default=v["desligar_fora_horario"]): bool,
+        vol.Optional("presenca", description=sug("presenca")): sel.EntitySelector(sel.EntitySelectorConfig(
+            filter=[sel.EntityFilterSelectorConfig(domain=d) for d in
+                    ("zone", "person", "device_tracker", "binary_sensor", "input_boolean", "group")])),
+        vol.Required("tempo_sem_presenca", default=v["tempo_sem_presenca"]): minutos(480),
     })
 
 
@@ -252,10 +260,15 @@ class OpcoesClima(OptionsFlow):
                 erros["ares"] = "ar_em_outro_ambiente"
             elif entrada["limite_quente"] < entrada["limite_frio"]:
                 erros["limite_quente"] = "limites_invertidos"
+            elif entrada["operacao"] == "automatico" and entrada["alvo_aquecer"] >= entrada["alvo"]:
+                erros["alvo_aquecer"] = "alvos_invertidos"
+            elif bool(entrada.get("horario_inicio")) != bool(entrada.get("horario_fim")):
+                erros["horario_fim"] = "horario_incompleto"
             else:
                 novo = {"id": atual.get("id") or uuid.uuid4().hex[:8], **entrada, "nome": nome}
-                if not novo.get("aberturas"):
-                    novo.pop("aberturas", None)
+                for k in ("aberturas", "presenca", "horario_inicio", "horario_fim"):
+                    if not novo.get(k):
+                        novo.pop(k, None)
                 if atual:
                     self._amb = [novo if a["id"] == atual["id"] else a for a in self.amb]
                 else:

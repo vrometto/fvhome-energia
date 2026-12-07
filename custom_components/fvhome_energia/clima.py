@@ -66,8 +66,9 @@ class ControladorAmbiente:
         self.ares: list[str] = list(cfg.get("ares") or [])
         self.sensor_temp: str | None = cfg.get("temperatura")
         self.aberturas: list[str] = list(cfg.get("aberturas") or [])
-        self.sinal = +1 if self.cfg["operacao"] == "resfriar" else -1
-        self.hvac_alvo = HVACMode.COOL if self.sinal > 0 else HVACMode.HEAT
+        self.operacao: str = self.cfg["operacao"]           # resfriar | aquecer | automatico
+        self.sensor_presenca: str | None = cfg.get("presenca")
+        self.sinal = -1 if self.operacao == "aquecer" else +1   # direção atual (+1 frio, -1 quente)
 
         self.modo = "desligado"
         self.eficiencia = False
@@ -85,6 +86,9 @@ class ControladorAmbiente:
         self._desligados_por_abertura: dict[str, tuple[str, float | None]] = {}
         self._pronto = False
         self._visto: dict[str, tuple[str, Any]] = {}
+        self._estava_no_horario: bool | None = None
+        self._ausente_desde: datetime | None = None
+        self._desligou_ausencia = False
 
     # ------------------------------------------------------------------ ciclo
     @callback
@@ -92,7 +96,7 @@ class ControladorAmbiente:
         if self._pronto:
             return
         self._pronto = True
-        ids = [i for i in [self.sensor_temp, *self.aberturas] if i]
+        ids = [i for i in [self.sensor_temp, self.sensor_presenca, *self.aberturas] if i]
         if ids:
             self._unsubs.append(async_track_state_change_event(self.hass, ids, self._mudou_sensor))
         if self.ares:
@@ -250,15 +254,45 @@ class ControladorAmbiente:
                 self.status = "erro"
             self._publicar()
 
+    # ------------------------------------------------------- horário/presença
+    def _no_horario(self) -> bool:
+        ini, fim = self.cfg.get("horario_inicio"), self.cfg.get("horario_fim")
+        if not ini or not fim:
+            return True
+        ini, fim = dt_util.parse_time(str(ini)), dt_util.parse_time(str(fim))
+        if ini is None or fim is None or ini == fim:
+            return True
+        agora = dt_util.now().time()
+        return ini <= agora < fim if ini < fim else (agora >= ini or agora < fim)   # 09:00–00:00 cruza a meia-noite
+
+    def _presente(self) -> bool:
+        """Sem sensor, ou sensor sem leitura: considera que tem gente (não desliga por engano)."""
+        if not self.sensor_presenca:
+            return True
+        st = self.hass.states.get(self.sensor_presenca)
+        if st is None or st.state in INVALIDOS:
+            return True
+        dominio = self.sensor_presenca.split(".", 1)[0]
+        if dominio == "zone":
+            return (_num(st) or 0) > 0
+        if dominio in ("person", "device_tracker"):
+            return st.state == "home"
+        return st.state == STATE_ON
+
     async def _avaliar(self) -> None:
         agora = dt_util.utcnow()
         temp = _num(self.hass.states.get(self.sensor_temp)) if self.sensor_temp else None
         abertas = [a for a in self.aberturas if self._aberta(a)]
         ligados = self._ligados()
-        self.detalhe = {"temperatura": temp, "alvo": self._alvo_efetivo(), "eficiencia": self.eficiencia, "ares_ligados": ligados,
-                        "aberturas_abertas": abertas, "pausa_ate": self.pausa_ate.isoformat() if self.pausa_ate else None}
+        no_horario, presente = self._no_horario(), self._presente()
+        self.detalhe = {"temperatura": temp, "alvo": self._alvo_efetivo(self.sinal), "eficiencia": self.eficiencia,
+                        "operacao": self.operacao, "ares_ligados": ligados, "aberturas_abertas": abertas,
+                        "no_horario": no_horario, "presenca": presente,
+                        "pausa_ate": self.pausa_ate.isoformat() if self.pausa_ate else None}
 
         conforto = self.modo == "conforto"
+        saiu_do_horario = self._estava_no_horario is True and not no_horario
+        self._estava_no_horario = no_horario
         if not conforto and not self.eficiencia:
             self.status = "desligado"
             return
@@ -289,16 +323,45 @@ class ControladorAmbiente:
             else:
                 self._desligados_por_abertura.clear()
 
-        # 2) eficiência: corrige excessos, inclusive durante a pausa do conforto
+        # 2) fim do horário: desliga uma vez (quem religar depois, na mão, é respeitado)
+        if saiu_do_horario and self.cfg.get("desligar_fora_horario", True):
+            for eid in ligados:
+                await self._desligar(eid)
+            self.pausa_ate = None
+            ligados = []
+
+        # 3) casa vazia: depois do tempo configurado desliga uma vez (0 = nunca desliga)
+        if presente:
+            self._ausente_desde, self._desligou_ausencia = None, False
+        else:
+            self._ausente_desde = self._ausente_desde or agora
+            espera = float(self.cfg.get("tempo_sem_presenca", 0) or 0)
+            if espera > 0 and not self._desligou_ausencia and agora - self._ausente_desde >= timedelta(minutes=espera):
+                for eid in ligados:
+                    await self._desligar(eid)
+                self._desligou_ausencia = True
+                ligados = []
+
+        # 4) eficiência: corrige excessos, inclusive durante a pausa do conforto
         corrigiu = await self._eficiencia(ligados) if self.eficiencia else False
         if not conforto:
             if corrigiu:
                 self.status = "corrigido"
+            elif not presente:
+                self.status = "sem_presenca"
+            elif not no_horario:
+                self.status = "fora_horario"
             elif self.status != "corrigido" or not ligados:
                 self.status = "eficiencia_ok"
             return
 
-        # 3) conforto
+        # 5) conforto: só dentro do horário e com alguém em casa
+        if not no_horario:
+            self.status = "fora_horario"
+            return
+        if not presente:
+            self.status = "sem_presenca"
+            return
         if self.pausa_ate and agora < self.pausa_ate:
             self.status = "pausado_manual"
             return
@@ -308,13 +371,19 @@ class ControladorAmbiente:
             return
         await self._conforto(temp, ligados)
 
-    def _alvo_efetivo(self) -> float:
+    def _alvo_base(self, sinal: int) -> float:
+        if self.operacao == "automatico" and sinal < 0:
+            return float(self.cfg["alvo_aquecer"])
+        return self.alvo
+
+    def _alvo_efetivo(self, sinal: int) -> float:
         """Com a eficiência ligada, o alvo do conforto respeita os limites (ex.: nunca abaixo de 23 °C)."""
+        alvo = self._alvo_base(sinal)
         if not self.eficiencia:
-            return self.alvo
-        if self.sinal > 0:
-            return max(self.alvo, float(self.cfg["limite_frio"]))
-        return min(self.alvo, float(self.cfg["limite_quente"]))
+            return alvo
+        if sinal > 0:
+            return max(alvo, float(self.cfg["limite_frio"]))
+        return min(alvo, float(self.cfg["limite_quente"]))
 
     async def _eficiencia(self, ligados: list[str]) -> bool:
         corrigiu = False
@@ -333,10 +402,38 @@ class ControladorAmbiente:
             self.detalhe["ultima_correcao"] = dt_util.utcnow().isoformat()
         return corrigiu
 
-    async def _conforto(self, temp: float, ligados: list[str]) -> None:
+    def _direcao(self, temp: float, ligados: list[str]) -> int | None:
+        """+1 resfriar, -1 aquecer, None = nada a fazer (só no automático, dentro da faixa de conforto)."""
+        if self.operacao == "resfriar":
+            return +1
+        if self.operacao == "aquecer":
+            return -1
+        modos = {self.hass.states.get(e).state for e in ligados}
+        if HVACMode.COOL in modos:
+            return +1
+        if HVACMode.HEAT in modos:
+            return -1
         h = float(self.cfg["histerese"])
-        alvo = self._alvo_efetivo()
-        desvio = self.sinal * (temp - alvo)   # > 0: precisa climatizar
+        if temp >= self._alvo_efetivo(+1) + h:
+            return +1
+        if temp <= self._alvo_efetivo(-1) - h:
+            return -1
+        return None
+
+    async def _conforto(self, temp: float, ligados: list[str]) -> None:
+        sinal = self._direcao(temp, ligados)
+        if sinal is None:
+            # automático entre os dois alvos: ninguém precisa de ar (desliga o que sobrou em outro modo)
+            for eid in ligados:
+                await self._desligar(eid)
+            self.status = "conforto_ok"
+            return
+        self.sinal = sinal
+        hvac = HVACMode.COOL if sinal > 0 else HVACMode.HEAT
+        h = float(self.cfg["histerese"])
+        alvo = self._alvo_efetivo(sinal)
+        self.detalhe["alvo"] = alvo
+        desvio = sinal * (temp - alvo)   # > 0: precisa climatizar
         disponiveis = self._disponiveis()
         if desvio >= 2 * h:
             quero = len(disponiveis)                          # muito longe: todos
@@ -351,22 +448,22 @@ class ControladorAmbiente:
         # liga na ordem cadastrada (o 1º ar é o principal), desliga do último para o primeiro
         for eid in [e for e in disponiveis if e not in ligados][: max(0, quero - len(ligados))]:
             if self._pode_ligar(eid):
-                await self._ligar(eid, self.hvac_alvo, alvo)
+                await self._ligar(eid, hvac, alvo)
         for eid in list(reversed(ligados))[: max(0, len(ligados) - quero)]:
             await self._desligar(eid)
         # quem continua ligado fica no modo e no alvo certos
         for eid in self._ligados():
             st = self.hass.states.get(eid)
             t = st.attributes.get(ATTR_TEMPERATURE)
-            if st.state != self.hvac_alvo:
-                await self._ligar(eid, self.hvac_alvo, alvo)
+            if st.state != hvac:
+                await self._ligar(eid, hvac, alvo)
             elif t is None or abs(float(t) - alvo) > 0.01:
-                await self._setpoint(eid, self.hvac_alvo, alvo)
+                await self._setpoint(eid, hvac, alvo)
 
         if quero == 0:
             self.status = "conforto_ok"
         else:
-            self.status = "resfriando" if self.sinal > 0 else "aquecendo"
+            self.status = "resfriando" if sinal > 0 else "aquecendo"
 
     @callback
     def _publicar(self) -> None:

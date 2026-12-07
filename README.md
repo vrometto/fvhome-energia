@@ -52,7 +52,12 @@ Em **Configurar** cadastre os ambientes. Cada ambiente tem:
 * um ou mais ares (`climate`) — o primeiro é o principal;
 * o sensor de temperatura do cômodo;
 * janelas e portas (opcional, `binary_sensor` de janela/porta/abertura);
-* operação (resfriar/aquecer), alvo inicial, folga, limites de setpoint e tempos.
+* operação: resfriar, aquecer ou **automático** (frio acima do alvo + folga, quente abaixo do alvo de aquecer − folga);
+* alvo inicial, folga, limites de setpoint e tempos;
+* **horário de funcionamento** (opcional, pode cruzar a meia-noite, ex.: 09:00–00:00) — fora dele o conforto não liga
+  o ar, e no fim do horário os ares são desligados uma vez (dá para desativar);
+* **presença** (opcional: `zone.home`, pessoa, rastreador ou sensor) — sem ninguém em casa o conforto não liga,
+  e depois do tempo configurado (padrão 30 min, 0 = nunca) os ares são desligados uma vez.
 
 Para cada ambiente a integração cria o dispositivo **Clima · <ambiente>** com:
 
