@@ -86,8 +86,9 @@ class ControladorAmbiente:
         self.sensor_presenca: str | None = cfg.get("presenca")
         self.sinal = -1 if self.operacao == "aquecer" else +1   # direção atual (+1 frio, -1 quente)
 
-        self.modo = "desligado"
-        self.eficiencia = False
+        ligar = bool(cfg.get("ligar_ao_criar"))          # cadastro rápido: já nasce funcionando
+        self.modo = "conforto" if ligar else "desligado"
+        self.eficiencia = ligar
         self.status = "desligado"
         self.detalhe: dict[str, Any] = {}
         self.pausa_ate: datetime | None = None
@@ -292,9 +293,22 @@ class ControladorAmbiente:
             return st.state == "home"
         return st.state == STATE_ON
 
+    def _temperatura(self) -> float | None:
+        """Sensor do cômodo; sem sensor, a temperatura que o próprio ar informa (o principal disponível)."""
+        if self.sensor_temp:
+            return _num(self.hass.states.get(self.sensor_temp))
+        for eid in self.ares:
+            st = self.hass.states.get(eid)
+            if st is not None and st.state not in INVALIDOS:
+                try:
+                    return float(st.attributes["current_temperature"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+        return None
+
     async def _avaliar(self) -> None:
         agora = dt_util.utcnow()
-        temp = _num(self.hass.states.get(self.sensor_temp)) if self.sensor_temp else None
+        temp = self._temperatura()
         abertas = [a for a in self.aberturas if self._aberta(a)]
         ligados = self._ligados()
         no_horario, presente = self._no_horario(), self._presente()

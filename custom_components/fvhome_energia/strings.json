@@ -24,11 +24,13 @@
       },
       "clima": {
         "title": "Climatização FV Home",
-        "description": "Controla os ares-condicionados por ambiente: conforto automático, ajuste de eficiência ou só monitorar. Não precisa de token nem de internet. Depois de adicionar, use **Configurar** para cadastrar os ambientes.",
+        "description": "Marque os ares-condicionados da casa e confirme. Para cada um, a FV Home descobre o cômodo (pela área do ar), o sensor de temperatura e as janelas do cômodo, e já deixa **Conforto** e **Eficiência** ligados.",
         "data": {
+          "ares": "Ares-condicionados",
           "token_clima": "Token de climatização (opcional)"
         },
         "data_description": {
+          "ares": "Já vêm todos marcados. Desmarque os que não devem ser controlados.",
           "token_clima": "Deixe em branco. Reservado para uso futuro da FV Home."
         }
       }
@@ -90,11 +92,12 @@
       },
       "clima_menu": {
         "title": "Climatização",
-        "description": "Ambientes: {ambientes}",
+        "description": "Cômodos: {ambientes}",
         "menu_options": {
-          "clima_ambiente": "Adicionar ambiente",
-          "clima_escolher": "Editar ambiente",
-          "clima_remover": "Remover ambientes",
+          "clima_rapido": "Adicionar ar (rápido)",
+          "clima_ambiente": "Adicionar cômodo com todas as opções",
+          "clima_escolher": "Ajustar um cômodo",
+          "clima_remover": "Remover cômodos",
           "clima_salvar": "Salvar e sair"
         }
       },
@@ -147,6 +150,16 @@
           "ar_frio": "O que o ar recebe ao ligar no frio. Pode ser diferente dos limites acima (ex.: liga a 26, programa 23, desliga a 24).",
           "ar_quente": "O que o ar recebe ao ligar no quente.",
           "horario_fim": "Pode passar da meia-noite (ex.: das 09:00 até 00:00). Deixe os dois vazios para funcionar o dia todo."
+        }
+      },
+      "clima_rapido": {
+        "title": "Adicionar ar",
+        "description": "Marque os ares e confirme. Cômodo, sensor de temperatura, janelas e presença são descobertos sozinhos, e o cômodo já começa com Conforto e Eficiência ligados. Ares na mesma área ficam no mesmo cômodo.",
+        "data": {
+          "ares": "Ares-condicionados"
+        },
+        "data_description": {
+          "ares": "Já vêm marcados os ares que ainda não estão em nenhum cômodo."
         }
       }
     },

@@ -13,6 +13,7 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector as sel
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
+from .clima_auto import montar_ambientes
 from .const import (
     CONF_AMBIENTES_CLIMA, CONF_TIPO, CONF_TOKEN_CLIMA, PADROES_AMBIENTE, TIPO_CLIMA, TIPO_RELATORIO,
     normalizar_ambiente,
@@ -53,10 +54,13 @@ class FluxoFVHome(ConfigFlow, domain=DOMAIN):
             data = {CONF_TIPO: TIPO_CLIMA}
             if (entrada.get(CONF_TOKEN_CLIMA) or "").strip():
                 data[CONF_TOKEN_CLIMA] = entrada[CONF_TOKEN_CLIMA].strip()
+            ambientes = montar_ambientes(self.hass, entrada.get("ares") or [], [])
             return self.async_create_entry(title="FV Home · Climatização", data=data,
-                                           options={CONF_AMBIENTES_CLIMA: []})
-        esquema = vol.Schema({vol.Optional(CONF_TOKEN_CLIMA): sel.TextSelector(
-            sel.TextSelectorConfig(type=sel.TextSelectorType.PASSWORD))})
+                                           options={CONF_AMBIENTES_CLIMA: ambientes})
+        esquema = vol.Schema({
+            vol.Optional("ares", default=self.hass.states.async_entity_ids("climate")): _ent("climate", multiplo=True),
+            vol.Optional(CONF_TOKEN_CLIMA): sel.TextSelector(sel.TextSelectorConfig(type=sel.TextSelectorType.PASSWORD)),
+        })
         return self.async_show_form(step_id="clima", data_schema=esquema)
 
     async def async_step_relatorio(self, entrada: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -236,11 +240,21 @@ class OpcoesClima(OptionsFlow):
         return await self.async_step_clima_menu()
 
     async def async_step_clima_menu(self, entrada: dict[str, Any] | None = None) -> ConfigFlowResult:
-        menu = ["clima_ambiente"] + (["clima_escolher", "clima_remover"] if self.amb else []) + ["clima_salvar"]
+        menu = ["clima_rapido", "clima_ambiente"] + (["clima_escolher", "clima_remover"] if self.amb else []) + ["clima_salvar"]
         nomes = ", ".join(a["nome"] for a in self.amb) or "nenhum"
         self._editando = None
         return self.async_show_menu(step_id="clima_menu", menu_options=menu,
                                     description_placeholders={"ambientes": nomes})
+
+    async def async_step_clima_rapido(self, entrada: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Adicionar ar: escolhe os ares e pronto — cômodo, sensor, janelas e presença vêm sozinhos."""
+        if entrada is not None:
+            self._amb = montar_ambientes(self.hass, entrada.get("ares") or [], self.amb)
+            return await self.async_step_clima_salvar()
+        usados = {e for a in self.amb for e in a.get("ares", [])}
+        livres = [e for e in self.hass.states.async_entity_ids("climate") if e not in usados]
+        esquema = vol.Schema({vol.Required("ares", default=livres): _ent("climate", multiplo=True)})
+        return self.async_show_form(step_id="clima_rapido", data_schema=esquema)
 
     async def async_step_clima_escolher(self, entrada: dict[str, Any] | None = None) -> ConfigFlowResult:
         if entrada is not None:
@@ -277,6 +291,8 @@ class OpcoesClima(OptionsFlow):
                 erros["horario_fim"] = "horario_incompleto"
             else:
                 novo = {"id": atual.get("id") or uuid.uuid4().hex[:8], **entrada, "nome": nome}
+                if atual.get("area_id"):
+                    novo["area_id"] = atual["area_id"]
                 for k in ("aberturas", "presenca", "horario_inicio", "horario_fim"):
                     if not novo.get(k):
                         novo.pop(k, None)

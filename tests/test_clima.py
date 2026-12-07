@@ -52,7 +52,7 @@ async def _montar(hass: HomeAssistant, **extra):
     r = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
     assert r["type"] is FlowResultType.MENU
     r = await hass.config_entries.flow.async_configure(r["flow_id"], {"next_step_id": "clima"})
-    r = await hass.config_entries.flow.async_configure(r["flow_id"], {})
+    r = await hass.config_entries.flow.async_configure(r["flow_id"], {"ares": []})
     assert r["type"] is FlowResultType.CREATE_ENTRY
     entry = r["result"]
     await hass.async_block_till_done()
@@ -269,3 +269,64 @@ async def test_atualizacao_apaga_select_e_number(hass: HomeAssistant):
     await hass.async_block_till_done()
     dominios = {e.domain for e in er.async_entries_for_config_entry(reg, entry.entry_id)}
     assert "select" not in dominios and "number" not in dominios and "switch" in dominios
+
+
+
+async def _casa(hass):
+    """Sala com 2 ares + sensor + janela; Quarto com 1 ar sem sensor; ar da varanda sem área."""
+    from homeassistant.helpers import area_registry as ar_reg, entity_registry as er
+    areas, reg = ar_reg.async_get(hass), er.async_get(hass)
+    sala, quarto = areas.async_create("Sala"), areas.async_create("Quarto")
+    def ent(dominio, uid, area=None, classe=None):
+        e = reg.async_get_or_create(dominio, "demo", uid, suggested_object_id=uid, original_device_class=classe)
+        if area:
+            reg.async_update_entity(e.entity_id, area_id=area.id)
+        return e.entity_id
+    ar1, ar2 = ent("climate", "sala_1", sala), ent("climate", "sala_2", sala)
+    arq, arv = ent("climate", "quarto", quarto), ent("climate", "varanda")
+    t = ent("sensor", "sala_temp", sala, "temperature")
+    j = ent("binary_sensor", "sala_janela", sala, "window")
+    ent("binary_sensor", "sala_porta", sala, "door")
+    for e in (ar1, ar2, arq, arv):
+        hass.states.async_set(e, "off", {"temperature": 24, "current_temperature": 27, "hvac_modes": ["off", "cool", "heat"],
+                                         "friendly_name": "Ar " + e.split(".")[1]})
+    hass.states.async_set(t, "27", {"device_class": "temperature"})
+    hass.states.async_set(j, "off", {"device_class": "window"})
+    hass.states.async_set("zone.home", "1")
+    return ar1, ar2, arq, arv, t, j
+
+
+async def test_cadastro_rapido_boom(hass: HomeAssistant, monkeypatch):
+    monkeypatch.setattr(clima_mod, "RELIGAR_MIN", clima_mod.timedelta(0))
+    ar1, ar2, arq, arv, t, j = await _casa(hass)
+    _servicos(hass, [])
+    r = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    r = await hass.config_entries.flow.async_configure(r["flow_id"], {"next_step_id": "clima"})
+    # já vem com todos os ares marcados
+    padrao = next(k.default() for k in r["data_schema"].schema if k == "ares")
+    assert set(padrao) == {ar1, ar2, arq, arv}
+    r = await hass.config_entries.flow.async_configure(r["flow_id"], {"ares": [ar1, ar2, arq]})
+    entry = r["result"]
+    await hass.async_block_till_done()
+    amb = {a["nome"]: a for a in entry.options["ambientes_clima"]}
+    assert set(amb) == {"Sala", "Quarto"}
+    assert amb["Sala"]["ares"] == [ar1, ar2] and amb["Sala"]["temperatura"] == t
+    assert amb["Sala"]["aberturas"] == [j]                       # só janela, porta não
+    assert "temperatura" not in amb["Quarto"] and amb["Quarto"]["presenca"] == "zone.home"
+    # já funcionando: conforto e eficiência ligados
+    sw = [s for s in hass.states.async_entity_ids("switch") if "conforto" in s or "eficiencia" in s]
+    assert len(sw) == 4 and all(hass.states.get(s).state == "on" for s in sw)
+    await _avaliar(hass, entry)
+    assert hass.states.get(ar1).state == "cool"                  # sala a 27 °C (sensor)
+    assert hass.states.get(arq).state == "cool"                  # quarto a 27 °C (temperatura do próprio ar)
+
+    # depois: Configurar → Adicionar ar (rápido) já sugere só o que falta
+    r = await hass.config_entries.options.async_init(entry.entry_id)
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "clima_rapido"})
+    padrao = next(k.default() for k in r["data_schema"].schema if k == "ares")
+    assert padrao == [arv]
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"ares": [arv]})
+    assert r["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    nomes = [a["nome"] for a in entry.options["ambientes_clima"]]
+    assert nomes == ["Sala", "Quarto", "Ar varanda"]

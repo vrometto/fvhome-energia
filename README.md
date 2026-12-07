@@ -47,7 +47,25 @@ Entrada separada do relatório: **Adicionar integração → FV Home Energia →
 Não precisa de token, de internet nem do Painel de Energia — tudo roda no próprio Home Assistant.
 O campo *Token de climatização* é opcional e fica reservado para uso futuro.
 
-Em **Configurar** cadastre um ambiente por cômodo (Sala, Quarto, Cozinha…). Cada ambiente tem:
+### Cadastro rápido — marque os ares e pronto
+
+Ao adicionar a Climatização, a integração já pergunta **quais ares-condicionados** controlar (vêm todos marcados).
+Para cada ar ela descobre sozinha:
+
+* o **cômodo**, pela área do ar no Home Assistant — ares na mesma área ficam no mesmo cômodo;
+* o **sensor de temperatura** da mesma área (sem sensor, usa a temperatura que o próprio ar informa);
+* as **janelas** da mesma área (portas não entram sozinhas);
+* a **presença** pela `zone.home`;
+
+e o cômodo já nasce com **Conforto** e **Eficiência** ligados, em modo automático
+(frio liga a 26 °C e desliga a 24 °C, programado em 23 °C; quente liga a 15 °C e desliga a 20 °C, programado em 26 °C).
+Ar novo depois: **Configurar → Adicionar ar (rápido)** — já vêm marcados os ares que ainda não estão em nenhum cômodo.
+
+Dica para o instalador: coloque cada ar e cada sensor na área certa do Home Assistant antes — é isso que faz o resto sair sozinho.
+
+### Todas as opções
+
+Em **Configurar → Ajustar um cômodo** (ou *Adicionar cômodo com todas as opções*) cada cômodo tem:
 
 * um ou mais ares (`climate`) — o primeiro é o principal; os outros ligam quando a temperatura
   passa 1,5 °C do ponto de ligar;
