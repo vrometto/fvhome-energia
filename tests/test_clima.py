@@ -368,7 +368,7 @@ async def test_configuracao_na_pagina_do_dispositivo(hass: HomeAssistant, monkey
     assert entry.options["ambientes_clima"][0]["frio_liga"] == 25   # ficou salvo
     # temperatura no ar
     await hass.services.async_call("number", "set_value",
-                                   {"entity_id": "number.clima_sala_frio_temperatura_no_ar", "value": 24}, blocking=True)
+                                   {"entity_id": "number.clima_sala_frio_temp_no_ar_ao_ligar", "value": 24}, blocking=True)
     await _avaliar(hass, entry)
     assert hass.states.get(AR1).attributes["temperature"] == 24
     # valor que não faz sentido é recusado com mensagem
@@ -438,7 +438,7 @@ async def test_eficiencia_ventilador_e_temperatura(hass: HomeAssistant, monkeypa
     monkeypatch.setattr(clima_mod, "ESPERA_MOD", clima_mod.timedelta(0))
     entry, ch = await _montar(hass, operacao="automatico", ares=[AR1])
     await _ligar(hass, CONFORTO); await _ligar(hass, EFICIENCIA)
-    assert hass.states.get("select.clima_sala_eficiencia_frio_ventilador_ao_chegar").state == "quiet"
+    assert hass.states.get("select.clima_sala_efic_frio_1_ventilador").state == "quiet"
     hass.states.async_set(TEMP, "26.5"); await _avaliar(hass, entry)        # conforto liga no frio, 23
     assert hass.states.get(AR1).state == "cool"
     st = hass.states.get(AR1)
@@ -474,4 +474,4 @@ async def test_eficiencia_ventilador_e_temperatura(hass: HomeAssistant, monkeypa
     from homeassistant.exceptions import ServiceValidationError
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call("number", "set_value",
-                                       {"entity_id": "number.clima_sala_eficiencia_frio_se_subir_para", "value": 23}, blocking=True)
+                                       {"entity_id": "number.clima_sala_efic_frio_2_se_subir_para", "value": 23}, blocking=True)

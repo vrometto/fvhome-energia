@@ -1,6 +1,6 @@
 """Constantes da integração FV Home Energia."""
 DOMAIN = "fvhome_energia"
-VERSAO = "0.5.2"
+VERSAO = "0.5.3"
 
 URL_PADRAO = "https://app.fvhome.com.br/api/relatorio"
 

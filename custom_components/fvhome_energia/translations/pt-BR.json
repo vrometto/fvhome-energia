@@ -241,7 +241,7 @@
         "name": "Frio: desliga em"
       },
       "ar_frio": {
-        "name": "Frio: temperatura no ar"
+        "name": "Frio: temp. no ar ao ligar"
       },
       "quente_liga": {
         "name": "Quente: liga abaixo de"
@@ -250,13 +250,13 @@
         "name": "Quente: desliga em"
       },
       "ar_quente": {
-        "name": "Quente: temperatura no ar"
+        "name": "Quente: temp. no ar ao ligar"
       },
       "limite_frio": {
-        "name": "Eficiência: frio mínimo"
+        "name": "Efic. frio · mínimo permitido"
       },
       "limite_quente": {
-        "name": "Eficiência: quente máximo"
+        "name": "Efic. quente · máximo permitido"
       },
       "tempo_aberta": {
         "name": "Janela aberta: desligar após"
@@ -268,28 +268,28 @@
         "name": "Casa vazia: desligar após"
       },
       "mod_frio_chegou": {
-        "name": "Eficiência frio: ao chegar em"
+        "name": "Efic. frio 1 · ao chegar em"
       },
       "mod_frio_chegou_ar": {
-        "name": "Eficiência frio: temperatura no ar ao chegar"
+        "name": "Efic. frio 1 · temp. no ar"
       },
       "mod_frio_subiu": {
-        "name": "Eficiência frio: se subir para"
+        "name": "Efic. frio 2 · se subir para"
       },
       "mod_frio_subiu_ar": {
-        "name": "Eficiência frio: temperatura no ar se subir"
+        "name": "Efic. frio 2 · temp. no ar"
       },
       "mod_quente_chegou": {
-        "name": "Eficiência quente: ao chegar em"
+        "name": "Efic. quente 1 · ao chegar em"
       },
       "mod_quente_chegou_ar": {
-        "name": "Eficiência quente: temperatura no ar ao chegar"
+        "name": "Efic. quente 1 · temp. no ar"
       },
       "mod_quente_caiu": {
-        "name": "Eficiência quente: se cair para"
+        "name": "Efic. quente 2 · se cair para"
       },
       "mod_quente_caiu_ar": {
-        "name": "Eficiência quente: temperatura no ar se cair"
+        "name": "Efic. quente 2 · temp. no ar"
       }
     },
     "select": {
@@ -302,7 +302,7 @@
         }
       },
       "mod_frio_chegou_vent": {
-        "name": "Eficiência frio: ventilador ao chegar",
+        "name": "Efic. frio 1 · ventilador",
         "state": {
           "manter": "Não mudar",
           "auto": "Auto",
@@ -314,7 +314,7 @@
         }
       },
       "mod_frio_subiu_vent": {
-        "name": "Eficiência frio: ventilador se subir",
+        "name": "Efic. frio 2 · ventilador",
         "state": {
           "manter": "Não mudar",
           "auto": "Auto",
@@ -326,7 +326,7 @@
         }
       },
       "mod_quente_chegou_vent": {
-        "name": "Eficiência quente: ventilador ao chegar",
+        "name": "Efic. quente 1 · ventilador",
         "state": {
           "manter": "Não mudar",
           "auto": "Auto",
@@ -338,7 +338,7 @@
         }
       },
       "mod_quente_caiu_vent": {
-        "name": "Eficiência quente: ventilador se cair",
+        "name": "Efic. quente 2 · ventilador",
         "state": {
           "manter": "Não mudar",
           "auto": "Auto",
