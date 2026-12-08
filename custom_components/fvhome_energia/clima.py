@@ -380,6 +380,7 @@ class ControladorAmbiente:
         abertas = [a for a in self.aberturas if self._aberta(a)]
         ligados = self._ligados()
         no_horario, presente = self._no_horario(), self._presente()
+        exige_presenca = bool(self.cfg.get("so_com_presenca", True))
         self.temperatura = temp
         self.detalhe = {"temperatura": temp, "conforto": self.modo == "conforto", "eficiencia": self.eficiencia,
                         "ligados_pelo_conforto": sorted(self.do_conforto),
@@ -441,10 +442,12 @@ class ControladorAmbiente:
             self._ausente_desde = self._ausente_desde or agora
             espera = float(self.cfg.get("tempo_sem_presenca", 0) or 0)
             if espera > 0 and not self._desligou_ausencia and agora - self._ausente_desde >= timedelta(minutes=espera):
-                for eid in ligados:
+                # com o conforto liberado para casa vazia, ele mantém os ares dele; desliga só os esquecidos na mão
+                alvo = ligados if exige_presenca else [e for e in ligados if e not in self.do_conforto]
+                for eid in alvo:
                     await self._desligar(eid)
                 self._desligou_ausencia = True
-                ligados = []
+                ligados = [e for e in ligados if e not in alvo]
 
         # 4) eficiência: corrige excessos, inclusive durante a pausa do conforto
         corrigiu = await self._eficiencia(ligados) if self.eficiencia else False
@@ -453,7 +456,7 @@ class ControladorAmbiente:
         if not conforto:
             if corrigiu:
                 self.status = "corrigido"
-            elif not presente:
+            elif not presente and exige_presenca:
                 self.status = "sem_presenca"
             elif not no_horario:
                 self.status = "fora_horario"
@@ -465,7 +468,7 @@ class ControladorAmbiente:
         if not no_horario:
             self.status = "fora_horario"
             return
-        if not presente:
+        if not presente and exige_presenca:
             self.status = "sem_presenca"
             return
         manuais = [e for e in ligados if e not in self.do_conforto]

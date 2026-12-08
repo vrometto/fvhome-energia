@@ -510,3 +510,20 @@ async def test_janela_com_ar_manual_e_conforto(hass: HomeAssistant, monkeypatch)
     st = hass.states.get(AR1)
     assert st.state == "cool" and st.attributes["temperature"] == 20   # o manual volta como estava
     assert hass.states.get(STATUS).state == "manual"
+
+
+async def test_casa_vazia_selecionavel(hass: HomeAssistant, monkeypatch, freezer):
+    monkeypatch.setattr(clima_mod, "RELIGAR_MIN", clima_mod.timedelta(0))
+    freezer.move_to("2026-12-08 10:00:00-03:00")
+    hass.states.async_set("zone.home", "0")
+    entry, _ = await _montar(hass, presenca="zone.home", ares=[AR1])
+    await _ligar(hass, CONFORTO)
+    hass.states.async_set(TEMP, "27"); await _avaliar(hass, entry)
+    assert hass.states.get(AR1).state == "off" and hass.states.get(STATUS).state == "sem_presenca"
+    # libera a casa vazia: o conforto liga e mantém, mesmo depois do tempo de casa vazia
+    await _ligar(hass, "switch.clima_sala_conforto_so_ligar_com_alguem_em_casa", False)
+    await _avaliar(hass, entry)
+    assert hass.states.get(AR1).state == "cool" and hass.states.get(STATUS).state == "resfriando"
+    freezer.move_to("2026-12-08 11:00:00-03:00"); await _avaliar(hass, entry)
+    assert hass.states.get(AR1).state == "cool"
+    assert entry.options["ambientes_clima"][0]["so_com_presenca"] is False

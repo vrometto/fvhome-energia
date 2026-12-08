@@ -232,6 +232,9 @@
       },
       "desligar_fora_horario": {
         "name": "Conforto · desligar no fim do horário"
+      },
+      "so_com_presenca": {
+        "name": "Conforto · só ligar com alguém em casa"
       }
     },
     "number": {

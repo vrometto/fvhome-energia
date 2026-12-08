@@ -134,6 +134,9 @@ Em **Configurar → Ajustar um cômodo** (ou *Adicionar cômodo com todas as op�
 **Ar usado na mão é respeitado.** Se alguém liga o ar (controle, app, dash, Alexa), o Conforto não desliga nem
 muda a temperatura dele — só a Eficiência age. O Conforto só desliga o que ele mesmo ligou. Se alguém **desliga**
 o ar na mão, o Conforto espera o tempo configurado (padrão 60 min) antes de poder religar.
+**Conforto · só ligar com alguém em casa** (ligado por padrão): desligado, o Conforto funciona com a casa vazia
+(ex.: casa climatizada para os animais) e mantém os ares dele; o "Casa vazia: desligar após" passa a desligar só
+os ares esquecidos ligados na mão.
 **Retomar automático** entrega ao Conforto os ares em uso manual. Ar esquecido ligado é desligado pelo fim do
 horário, pela casa vazia ou pela janela aberta.
 **Janela/porta aberta** (com conforto ou eficiência ligados): depois do tempo configurado, desliga os ares do ambiente;

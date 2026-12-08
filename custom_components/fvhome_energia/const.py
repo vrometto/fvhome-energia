@@ -1,6 +1,6 @@
 """Constantes da integração FV Home Energia."""
 DOMAIN = "fvhome_energia"
-VERSAO = "0.5.4"
+VERSAO = "0.5.5"
 
 URL_PADRAO = "https://app.fvhome.com.br/api/relatorio"
 
@@ -57,6 +57,7 @@ PADROES_AMBIENTE = {
     "pausa_manual": 60,           # min de pausa do conforto após ajuste no controle remoto
     "desligar_fora_horario": True,  # ao fim do horário de funcionamento, desliga os ares uma vez
     "tempo_sem_presenca": 30,     # min sem ninguém em casa antes de desligar (0 = nunca)
+    "so_com_presenca": True,      # conforto só liga com alguém em casa (desligado: funciona com a casa vazia)
 }
 
 

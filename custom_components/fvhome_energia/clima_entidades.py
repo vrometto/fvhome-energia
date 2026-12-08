@@ -325,3 +325,23 @@ class VentiladorClima(_Config, SelectEntity):
     async def async_select_option(self, option: str) -> None:
         await self.ctl.definir_cfg(self.chave, option)
         self.async_write_ha_state()
+
+
+class SoComPresenca(_Config, SwitchEntity):
+    """Ligado (padrão): o Conforto só liga com alguém em casa. Desligado: funciona com a casa vazia."""
+
+    def __init__(self, ctl: ControladorAmbiente) -> None:
+        super().__init__(ctl, "so_com_presenca")
+        self._attr_icon = "mdi:home-account"
+
+    @property
+    def is_on(self) -> bool:
+        return bool(self.ctl.cfg.get("so_com_presenca", True))
+
+    async def async_turn_on(self, **kwargs) -> None:
+        await self.ctl.definir_cfg("so_com_presenca", True)
+        self.async_write_ha_state()
+
+    async def async_turn_off(self, **kwargs) -> None:
+        await self.ctl.definir_cfg("so_com_presenca", False)
+        self.async_write_ha_state()
