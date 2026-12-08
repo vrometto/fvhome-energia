@@ -19,7 +19,7 @@ from .clima import ControladorAmbiente, DadosClima, device_ambiente, device_gera
 from .const import SINAL_CLIMA
 
 STATUS = ["desligado", "conforto_ok", "resfriando", "aquecendo", "pausado_manual", "sem_temperatura",
-          "aberta_aguardando", "aberta", "aguardando_religar", "eficiencia_ok", "corrigido", "fora_horario", "sem_presenca", "geral_desligado", "erro"]
+          "aberta_aguardando", "aberta", "aguardando_religar", "eficiencia_ok", "corrigido", "fora_horario", "sem_presenca", "geral_desligado", "manual", "erro"]
 
 
 class _Base(Entity):
@@ -133,6 +133,9 @@ class StatusClima(_Base, SensorEntity, RestoreEntity):
         pausa = dt_util.parse_datetime(str(ultimo.attributes.get("pausa_ate"))) if ultimo else None
         if pausa and pausa > dt_util.utcnow() and self.ctl.pausa_ate is None:
             self.ctl.pausa_ate = pausa
+        # quem o Conforto tinha ligado continua sendo dele depois de reiniciar
+        if ultimo and isinstance(ultimo.attributes.get("ligados_pelo_conforto"), list):
+            self.ctl.do_conforto.update(e for e in ultimo.attributes["ligados_pelo_conforto"] if e in self.ctl.ares)
 
     @property
     def native_value(self) -> str:
@@ -140,7 +143,9 @@ class StatusClima(_Base, SensorEntity, RestoreEntity):
 
     @property
     def extra_state_attributes(self) -> dict:
-        return {k: v for k, v in self.ctl.detalhe.items() if v not in (None, [])}
+        attrs = {k: v for k, v in self.ctl.detalhe.items() if v not in (None, [])}
+        attrs["ligados_pelo_conforto"] = sorted(self.ctl.do_conforto)
+        return attrs
 
 
 class RetomarClima(_Base, ButtonEntity):

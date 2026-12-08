@@ -125,7 +125,7 @@
           "limite_frio": "Eficiência: nunca programar o frio abaixo de",
           "limite_quente": "Eficiência: nunca programar o quente acima de",
           "tempo_aberta": "Desligar após janela/porta aberta por",
-          "pausa_manual": "Depois que alguém mexer no controle, esperar",
+          "pausa_manual": "Depois que alguém desligar o ar na mão, esperar",
           "horario_inicio": "Funcionar a partir de (opcional)",
           "horario_fim": "Funcionar até (opcional)",
           "desligar_fora_horario": "Desligar os ares quando o horário acabar",
@@ -141,7 +141,7 @@
         "data_description": {
           "ares": "Com mais de um, o primeiro é o principal: liga primeiro e desliga por último. Os outros ligam quando a temperatura passa 1,5 °C do ponto de ligar.",
           "temperatura": "Use um sensor do cômodo — o sensor interno do ar costuma errar.",
-          "pausa_manual": "Nesse tempo o Conforto não mexe no ar. A Eficiência continua valendo.",
+          "pausa_manual": "Ar ligado na mão nunca é desligado pelo Conforto (só pelo fim do horário, casa vazia ou janela). Ar desligado na mão: o Conforto espera esse tempo antes de poder religar.",
           "limite_frio": "Com a eficiência ligada, nenhum ar fica abaixo disso — nem no conforto.",
           "desligar_fora_horario": "Desliga uma vez, no fim do horário. Se alguém religar depois, a integração respeita.",
           "presenca": "Zona (ex.: zone.home), pessoa, rastreador ou sensor.",
@@ -191,7 +191,7 @@
           "conforto_ok": "No conforto",
           "resfriando": "Resfriando",
           "aquecendo": "Aquecendo",
-          "pausado_manual": "Pausado (ajuste manual)",
+          "pausado_manual": "Aguardando (desligado na mão)",
           "sem_temperatura": "Sem leitura de temperatura",
           "aberta_aguardando": "Janela/porta aberta",
           "aberta": "Desligado: janela/porta aberta",
@@ -201,7 +201,8 @@
           "erro": "Erro",
           "fora_horario": "Fora do horário",
           "sem_presenca": "Ninguém em casa",
-          "geral_desligado": "Climatização da casa desligada"
+          "geral_desligado": "Climatização da casa desligada",
+          "manual": "Em uso manual"
         }
       },
       "temperatura_clima": {
@@ -230,27 +231,27 @@
         "name": "Climatização da casa"
       },
       "desligar_fora_horario": {
-        "name": "Desligar no fim do horário"
+        "name": "Conforto · desligar no fim do horário"
       }
     },
     "number": {
       "frio_liga": {
-        "name": "Frio: liga acima de"
+        "name": "Conforto · frio liga acima de"
       },
       "frio_desliga": {
-        "name": "Frio: desliga em"
+        "name": "Conforto · frio desliga em"
       },
       "ar_frio": {
-        "name": "Frio: temp. no ar ao ligar"
+        "name": "Conforto · frio: temp. no ar"
       },
       "quente_liga": {
-        "name": "Quente: liga abaixo de"
+        "name": "Conforto · quente liga abaixo de"
       },
       "quente_desliga": {
-        "name": "Quente: desliga em"
+        "name": "Conforto · quente desliga em"
       },
       "ar_quente": {
-        "name": "Quente: temp. no ar ao ligar"
+        "name": "Conforto · quente: temp. no ar"
       },
       "limite_frio": {
         "name": "Efic. frio · mínimo permitido"
@@ -262,7 +263,7 @@
         "name": "Janela aberta: desligar após"
       },
       "pausa_manual": {
-        "name": "Pausa após ajuste manual"
+        "name": "Conforto · espera após desligar na mão"
       },
       "tempo_sem_presenca": {
         "name": "Casa vazia: desligar após"
@@ -294,7 +295,7 @@
     },
     "select": {
       "operacao": {
-        "name": "Operação",
+        "name": "Conforto · operação",
         "state": {
           "resfriar": "Só resfriar",
           "aquecer": "Só aquecer",
@@ -352,10 +353,10 @@
     },
     "time": {
       "horario_inicio": {
-        "name": "Funciona a partir de"
+        "name": "Conforto · funciona a partir de"
       },
       "horario_fim": {
-        "name": "Funciona até"
+        "name": "Conforto · funciona até"
       }
     }
   },

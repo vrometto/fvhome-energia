@@ -97,10 +97,10 @@ async def test_fluxo_e_entidades(hass: HomeAssistant):
     assert hass.states.get(STATUS).state == "desligado"
     assert hass.states.get("button.clima_sala_retomar_automatico")
     # seção Configuração no próprio dispositivo
-    assert float(hass.states.get("number.clima_sala_frio_liga_acima_de").state) == 26
-    assert hass.states.get("select.clima_sala_operacao").state == "resfriar"
-    assert hass.states.get("time.clima_sala_funciona_a_partir_de").state == "00:00:00"
-    assert hass.states.get("switch.clima_sala_desligar_no_fim_do_horario").state == "on"
+    assert float(hass.states.get("number.clima_sala_conforto_frio_liga_acima_de").state) == 26
+    assert hass.states.get("select.clima_sala_conforto_operacao").state == "resfriar"
+    assert hass.states.get("time.clima_sala_conforto_funciona_a_partir_de").state == "00:00:00"
+    assert hass.states.get("switch.clima_sala_conforto_desligar_no_fim_do_horario").state == "on"
     assert float(hass.states.get("sensor.clima_sala_temperatura_do_comodo").state) == 25
 
 
@@ -124,14 +124,25 @@ async def test_conforto(hass: HomeAssistant, monkeypatch):
     ctl = next(iter(entry.runtime_data.controladores.values()))
     assert ctl.pausa_ate is None                                  # nossos comandos não pausam
 
-    # mexeram no controle → pausa; retomar → volta a 23
+    # ligaram na mão → respeita (não mexe, não desliga mesmo com a sala fria)
     hass.states.async_set(TEMP, "26.5"); _ar(hass, AR1, "cool", 18); await hass.async_block_till_done()
     await _avaliar(hass, entry)
-    assert hass.states.get(STATUS).state == "pausado_manual"
+    assert hass.states.get(STATUS).state == "manual"
     assert hass.states.get(AR1).attributes["temperature"] == 18
+    hass.states.async_set(TEMP, "22"); await _avaliar(hass, entry)
+    assert hass.states.get(AR1).state == "cool"
+    # retomar → o conforto assume: com a sala a 22, desliga
     await hass.services.async_call("button", "press", {"entity_id": "button.clima_sala_retomar_automatico"}, blocking=True)
     await _avaliar(hass, entry)
-    assert hass.states.get(AR1).attributes["temperature"] == 23
+    assert hass.states.get(AR1).state == "off"
+    # conforto ligou e alguém desligou na mão → espera antes de religar
+    hass.states.async_set(TEMP, "26.5"); await _avaliar(hass, entry)
+    assert hass.states.get(AR1).state == "cool"
+    _ar(hass, AR1, "off", 23); await hass.async_block_till_done(); await _avaliar(hass, entry)
+    assert hass.states.get(AR1).state == "off" and hass.states.get(STATUS).state == "pausado_manual"
+    await hass.services.async_call("button", "press", {"entity_id": "button.clima_sala_retomar_automatico"}, blocking=True)
+    await _avaliar(hass, entry)
+    assert hass.states.get(AR1).state == "cool" and hass.states.get(AR1).attributes["temperature"] == 23
 
 
 async def test_janela_e_eficiencia(hass: HomeAssistant, monkeypatch):
@@ -163,13 +174,13 @@ async def test_chave_geral(hass: HomeAssistant, monkeypatch):
     entry, ch = await _montar(hass)
     await _ligar(hass, CONFORTO); await _ligar(hass, EFICIENCIA)
     await _ligar(hass, GERAL, False)
-    hass.states.async_set(TEMP, "30"); _ar(hass, AR2, "cool", 17)
+    hass.states.async_set(TEMP, "30")
     await _avaliar(hass, entry)
     assert ch == [] and hass.states.get(STATUS).state == "geral_desligado"
     assert hass.states.get(CONFORTO).state == "on"                # cada ambiente guarda o que estava
     await _ligar(hass, GERAL)
     await _avaliar(hass, entry)
-    assert hass.states.get(AR1).state == "cool" and hass.states.get(AR2).attributes["temperature"] == 23
+    assert hass.states.get(AR1).state == "cool" and hass.states.get(AR2).state == "cool"
 
 
 async def test_conforto_com_eficiencia(hass: HomeAssistant, monkeypatch):
@@ -179,8 +190,8 @@ async def test_conforto_com_eficiencia(hass: HomeAssistant, monkeypatch):
     hass.states.async_set(TEMP, "26.5"); await _avaliar(hass, entry)
     assert hass.states.get(AR1).attributes["temperature"] == 23   # …a eficiência segura em 23
     _ar(hass, AR1, "cool", 17); await hass.async_block_till_done(); await _avaliar(hass, entry)
-    assert hass.states.get(STATUS).state == "pausado_manual"
-    assert hass.states.get(AR1).attributes["temperature"] == 23   # corrige mesmo na pausa
+    assert hass.states.get(STATUS).state == "manual"
+    assert hass.states.get(AR1).attributes["temperature"] == 23   # em uso manual, a eficiência corrige
     await _ligar(hass, EFICIENCIA, False)
     await hass.services.async_call("button", "press", {"entity_id": "button.clima_sala_retomar_automatico"}, blocking=True)
     await _avaliar(hass, entry)
@@ -284,7 +295,7 @@ async def test_atualizacao_apaga_select_e_number(hass: HomeAssistant):
     await hass.async_block_till_done()
     ids = {e.entity_id for e in er.async_entries_for_config_entry(reg, entry.entry_id)}
     assert velho1 not in ids and velho2 not in ids
-    assert "number.clima_sala_frio_liga_acima_de" in ids and "select.clima_sala_operacao" in ids
+    assert "number.clima_sala_conforto_frio_liga_acima_de" in ids and "select.clima_sala_conforto_operacao" in ids
 
 
 
@@ -330,7 +341,7 @@ async def test_cadastro_rapido_boom(hass: HomeAssistant, monkeypatch):
     assert amb["Sala"]["aberturas"] == [j]                       # só janela, porta não
     assert "temperatura" not in amb["Quarto"] and amb["Quarto"]["presenca"] == "zone.home"
     # já funcionando: conforto e eficiência ligados
-    sw = [s for s in hass.states.async_entity_ids("switch") if "conforto" in s or "eficiencia" in s]
+    sw = [s for s in hass.states.async_entity_ids("switch") if s.endswith(("conforto_automatico", "_eficiencia"))]
     assert len(sw) == 4 and all(hass.states.get(s).state == "on" for s in sw)
     await _avaliar(hass, entry)
     assert hass.states.get(ar1).state == "cool"                  # sala a 27 °C (sensor)
@@ -360,7 +371,7 @@ async def test_configuracao_na_pagina_do_dispositivo(hass: HomeAssistant, monkey
     assert hass.states.get(AR1).state == "off"                    # 25,5 < 26
     # baixa o ponto de ligar para 25 pela página do dispositivo: vale na hora, sem recarregar
     await hass.services.async_call("number", "set_value",
-                                   {"entity_id": "number.clima_sala_frio_liga_acima_de", "value": 25}, blocking=True)
+                                   {"entity_id": "number.clima_sala_conforto_frio_liga_acima_de", "value": 25}, blocking=True)
     await hass.async_block_till_done()
     assert next(iter(entry.runtime_data.controladores.values())) is ctl
     await _avaliar(hass, entry)
@@ -368,19 +379,19 @@ async def test_configuracao_na_pagina_do_dispositivo(hass: HomeAssistant, monkey
     assert entry.options["ambientes_clima"][0]["frio_liga"] == 25   # ficou salvo
     # temperatura no ar
     await hass.services.async_call("number", "set_value",
-                                   {"entity_id": "number.clima_sala_frio_temp_no_ar_ao_ligar", "value": 24}, blocking=True)
+                                   {"entity_id": "number.clima_sala_conforto_frio_temp_no_ar", "value": 24}, blocking=True)
     await _avaliar(hass, entry)
     assert hass.states.get(AR1).attributes["temperature"] == 24
     # valor que não faz sentido é recusado com mensagem
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call("number", "set_value",
-                                       {"entity_id": "number.clima_sala_frio_desliga_em", "value": 30}, blocking=True)
+                                       {"entity_id": "number.clima_sala_conforto_frio_desliga_em", "value": 30}, blocking=True)
     assert entry.options["ambientes_clima"][0]["frio_desliga"] == 24
     # operação e horário
     await hass.services.async_call("select", "select_option",
-                                   {"entity_id": "select.clima_sala_operacao", "option": "automatico"}, blocking=True)
+                                   {"entity_id": "select.clima_sala_conforto_operacao", "option": "automatico"}, blocking=True)
     await hass.services.async_call("time", "set_value",
-                                   {"entity_id": "time.clima_sala_funciona_a_partir_de", "time": "09:00:00"}, blocking=True)
+                                   {"entity_id": "time.clima_sala_conforto_funciona_a_partir_de", "time": "09:00:00"}, blocking=True)
     await hass.async_block_till_done()
     a = entry.options["ambientes_clima"][0]
     assert a["operacao"] == "automatico" and a["horario_inicio"] == "09:00:00"
@@ -392,12 +403,19 @@ async def test_pausa_sobrevive_a_recarga(hass: HomeAssistant, monkeypatch):
     await _ligar(hass, CONFORTO)
     hass.states.async_set(TEMP, "24.5"); await _avaliar(hass, entry)
     _ar(hass, AR1, "cool", 22); await hass.async_block_till_done(); await _avaliar(hass, entry)   # ligou na mão
-    assert hass.states.get(STATUS).state == "pausado_manual"
+    assert hass.states.get(STATUS).state == "manual"
     await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
     await _avaliar(hass, entry)
     assert hass.states.get(AR1).state == "cool"                   # não desligou o ar de quem ligou na mão
-    assert hass.states.get(STATUS).state == "pausado_manual"
+    assert hass.states.get(STATUS).state == "manual"
+    # e o que o conforto ligou continua sendo dele depois de recarregar
+    await hass.services.async_call("button", "press", {"entity_id": "button.clima_sala_retomar_automatico"}, blocking=True)
+    await _avaliar(hass, entry)
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    hass.states.async_set(TEMP, "23.5"); await _avaliar(hass, entry)
+    assert hass.states.get(AR1).state == "off"                    # chegou: desliga o que é dele
 
 
 async def test_termometro_ignora_bateria_e_prefere_umidade(hass: HomeAssistant):
@@ -446,7 +464,7 @@ async def test_eficiencia_ventilador_e_temperatura(hass: HomeAssistant, monkeypa
     hass.states.async_set(TEMP, "24"); await _avaliar(hass, entry)          # chegou: quiet/24 (e não desliga no 24? desliga)
     # 24 é também o ponto de desligar do conforto: o ar desliga, então testamos o "chegou" com o desligar mais baixo
     await hass.services.async_call("number", "set_value",
-                                   {"entity_id": "number.clima_sala_frio_desliga_em", "value": 23}, blocking=True)
+                                   {"entity_id": "number.clima_sala_conforto_frio_desliga_em", "value": 23}, blocking=True)
     hass.states.async_set(TEMP, "26.5"); await _avaliar(hass, entry)
     hass.states.async_set(TEMP, "23.9"); await _avaliar(hass, entry)
     st = hass.states.get(AR1)
@@ -465,7 +483,7 @@ async def test_eficiencia_ventilador_e_temperatura(hass: HomeAssistant, monkeypa
     st = hass.states.get(AR1)
     assert st.attributes["fan_mode"] == "auto" and st.attributes["temperature"] == 26     # longe no quente
     await hass.services.async_call("number", "set_value",
-                                   {"entity_id": "number.clima_sala_quente_desliga_em", "value": 25}, blocking=True)
+                                   {"entity_id": "number.clima_sala_conforto_quente_desliga_em", "value": 25}, blocking=True)
     hass.states.async_set(TEMP, "24.1"); await _avaliar(hass, entry)
     st = hass.states.get(AR1)
     assert st.attributes["fan_mode"] == "quiet" and st.attributes["temperature"] == 24
@@ -475,3 +493,20 @@ async def test_eficiencia_ventilador_e_temperatura(hass: HomeAssistant, monkeypa
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call("number", "set_value",
                                        {"entity_id": "number.clima_sala_efic_frio_2_se_subir_para", "value": 23}, blocking=True)
+
+
+async def test_janela_com_ar_manual_e_conforto(hass: HomeAssistant, monkeypatch):
+    monkeypatch.setattr(clima_mod, "RELIGAR_MIN", clima_mod.timedelta(0))
+    entry, _ = await _montar(hass)
+    await _ligar(hass, CONFORTO)
+    hass.states.async_set(TEMP, "22"); _ar(hass, AR1, "cool", 20); await hass.async_block_till_done()
+    await _avaliar(hass, entry)
+    assert hass.states.get(STATUS).state == "manual"
+    hass.states.async_set(JANELA, "on", {"device_class": "window"}); await hass.async_block_till_done()
+    await _avaliar(hass, entry)
+    assert hass.states.get(AR1).state == "off"                    # janela aberta desliga até o manual
+    hass.states.async_set(JANELA, "off", {"device_class": "window"}); await hass.async_block_till_done()
+    await _avaliar(hass, entry)
+    st = hass.states.get(AR1)
+    assert st.state == "cool" and st.attributes["temperature"] == 20   # o manual volta como estava
+    assert hass.states.get(STATUS).state == "manual"

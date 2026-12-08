@@ -142,6 +142,8 @@ class ControladorAmbiente:
         self._fase: dict[str, str] = {}                         # eficiência: "chegou" | "longe" por ar
         self._candidato: dict[str, tuple[str, datetime]] = {}
         self._modulado: dict[str, float] = {}                   # último setpoint posto pela eficiência
+        self.do_conforto: set[str] = set()                      # ares que o Conforto ligou (só esses ele desliga)
+        self._eram_do_conforto: set[str] = set()
         self._pronto = False
         self._visto: dict[str, tuple[str, Any]] = {}
         self._estava_no_horario: bool | None = None
@@ -210,7 +212,9 @@ class ControladorAmbiente:
         self.agendar()
 
     async def retomar(self) -> None:
+        """Encerra a pausa e entrega ao Conforto os ares que estavam em uso manual."""
         self.pausa_ate = None
+        self.do_conforto.update(self._ligados())
         self.agendar()
 
     # --------------------------------------------------------------- eventos
@@ -245,12 +249,15 @@ class ControladorAmbiente:
             self._visto[eid] = atual
             if visto is None or visto == atual or self._e_nosso(eid, st, visto):
                 continue
+            # alguém mexeu no ar: daqui em diante ele é "manual" e o Conforto não desliga nem ajusta
+            self.do_conforto.discard(eid)
+            self._desligados_por_abertura.pop(eid, None)
             if self.dados is not None and not self.dados.geral:
                 continue   # com a chave geral desligada, mexer no ar não gera pausa
-            if self.modo == "conforto":
+            if self.modo == "conforto" and st.state == HVACMode.OFF:
+                # desligou na mão: o Conforto espera antes de poder religar
                 self.pausa_ate = dt_util.utcnow() + timedelta(minutes=float(self.cfg["pausa_manual"]))
-                _LOGGER.debug("Clima %s: ajuste manual em %s, pausa até %s", self.nome, eid, self.pausa_ate)
-            self._desligados_por_abertura.pop(eid, None)
+                _LOGGER.debug("Clima %s: %s desligado na mão, conforto espera até %s", self.nome, eid, self.pausa_ate)
 
     def _atualizar_visto(self) -> None:
         for eid in self.ares:
@@ -283,6 +290,7 @@ class ControladorAmbiente:
             _LOGGER.warning("Clima %s: falha em climate.%s para %s: %s", self.nome, servico, eid, err)
 
     async def _desligar(self, eid: str) -> None:
+        self.do_conforto.discard(eid)
         self._esperado[eid] = (HVACMode.OFF, None, dt_util.utcnow() + JANELA_PROPRIA)
         self._desligado_em[eid] = dt_util.utcnow()
         await self._chamar("set_hvac_mode", eid, hvac_mode=HVACMode.OFF)
@@ -291,7 +299,9 @@ class ControladorAmbiente:
         t = self._desligado_em.get(eid)
         return t is None or dt_util.utcnow() - t >= RELIGAR_MIN
 
-    async def _ligar(self, eid: str, hvac: str, temp: float | None) -> None:
+    async def _ligar(self, eid: str, hvac: str, temp: float | None, conforto: bool = False) -> None:
+        if conforto:
+            self.do_conforto.add(eid)
         self._fase.pop(eid, None)
         self._candidato.pop(eid, None)
         self._esperado[eid] = (hvac, temp, dt_util.utcnow() + JANELA_PROPRIA)
@@ -372,6 +382,7 @@ class ControladorAmbiente:
         no_horario, presente = self._no_horario(), self._presente()
         self.temperatura = temp
         self.detalhe = {"temperatura": temp, "conforto": self.modo == "conforto", "eficiencia": self.eficiencia,
+                        "ligados_pelo_conforto": sorted(self.do_conforto),
                         "operacao": self.operacao, "ares_ligados": ligados, "aberturas_abertas": abertas,
                         "no_horario": no_horario, "presenca": presente,
                         "pausa_ate": self.pausa_ate.isoformat() if self.pausa_ate else None}
@@ -393,14 +404,19 @@ class ControladorAmbiente:
                 for eid in ligados:
                     st = self.hass.states.get(eid)
                     self._desligados_por_abertura[eid] = (st.state, st.attributes.get(ATTR_TEMPERATURE))
+                    if eid in self.do_conforto:
+                        self._eram_do_conforto.add(eid)
                     await self._desligar(eid)
                 self.status = "aberta"
             else:
                 self.status = "aberta_aguardando"
             return
         if self._desligados_por_abertura:
-            # fechou tudo: sem conforto, devolve os ares como estavam; com conforto, ele decide abaixo
-            if not conforto:
+            # fechou tudo: ar que estava em uso manual volta como estava; os do Conforto ele decide abaixo
+            if conforto:
+                for eid in [e for e in self._desligados_por_abertura if e in self._eram_do_conforto]:
+                    self._desligados_por_abertura.pop(eid)
+            if self._desligados_por_abertura:
                 for eid, (hvac, t) in list(self._desligados_por_abertura.items()):
                     if self._pode_ligar(eid):
                         await self._ligar(eid, hvac, t)
@@ -409,8 +425,7 @@ class ControladorAmbiente:
                     self.status = "aguardando_religar"
                     return
                 ligados = self._ligados()
-            else:
-                self._desligados_por_abertura.clear()
+            self._eram_do_conforto.clear()
 
         # 2) fim do horário: desliga uma vez (quem religar depois, na mão, é respeitado)
         if saiu_do_horario and self.cfg.get("desligar_fora_horario", True):
@@ -452,6 +467,12 @@ class ControladorAmbiente:
             return
         if not presente:
             self.status = "sem_presenca"
+            return
+        manuais = [e for e in ligados if e not in self.do_conforto]
+        if manuais:
+            # alguém está usando o ar na mão: respeita (só a eficiência age) até desligarem ou Retomar
+            self.status = "manual"
+            self.detalhe["em_uso_manual"] = manuais
             return
         if self.pausa_ate and agora < self.pausa_ate:
             self.status = "pausado_manual"
@@ -583,7 +604,7 @@ class ControladorAmbiente:
         # liga na ordem cadastrada (o 1º ar é o principal), desliga do último para o primeiro
         for eid in [e for e in disponiveis if e not in ligados][: max(0, quero - len(ligados))]:
             if self._pode_ligar(eid):
-                await self._ligar(eid, hvac, setp)
+                await self._ligar(eid, hvac, setp, conforto=True)
         for eid in list(reversed(ligados))[: max(0, len(ligados) - quero)]:
             await self._desligar(eid)
         # quem continua ligado fica no modo e na temperatura certos
@@ -591,7 +612,7 @@ class ControladorAmbiente:
             st = self.hass.states.get(eid)
             t = st.attributes.get(ATTR_TEMPERATURE)
             if st.state != hvac:
-                await self._ligar(eid, hvac, setp)
+                await self._ligar(eid, hvac, setp, conforto=True)
             elif not self.eficiencia and (t is None or abs(float(t) - setp) > 0.01):
                 await self._ajustar(eid, hvac, setp)   # com a eficiência ligada, quem ajusta é ela
 

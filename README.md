@@ -131,7 +131,11 @@ Em **Configurar → Ajustar um cômodo** (ou *Adicionar cômodo com todas as op�
 | ligado | desligada | Liga e desliga pelos limites do ambiente |
 | ligado | ligada | Idem, mas nunca programa além dos limites; corrige excessos mesmo durante a pausa manual |
 
-Se alguém mexer no controle remoto, o conforto pausa pelo tempo configurado (padrão 60 min).
+**Ar usado na mão é respeitado.** Se alguém liga o ar (controle, app, dash, Alexa), o Conforto não desliga nem
+muda a temperatura dele — só a Eficiência age. O Conforto só desliga o que ele mesmo ligou. Se alguém **desliga**
+o ar na mão, o Conforto espera o tempo configurado (padrão 60 min) antes de poder religar.
+**Retomar automático** entrega ao Conforto os ares em uso manual. Ar esquecido ligado é desligado pelo fim do
+horário, pela casa vazia ou pela janela aberta.
 **Janela/porta aberta** (com conforto ou eficiência ligados): depois do tempo configurado, desliga os ares do ambiente;
 ao fechar, sem conforto os ares voltam como estavam e, com conforto, ele volta a decidir sozinho.
 Por proteção do compressor, um ar desligado pela integração só é religado depois de 3 minutos.
