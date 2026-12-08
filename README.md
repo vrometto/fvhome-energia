@@ -87,6 +87,10 @@ no ar conforme a sala chega perto ou se afasta do conforto, depois de 2 minutos 
 O ventilador pode ser qualquer um que o ar aceite, ou *Não mudar*. Com a Eficiência ligada, quem ajusta a
 temperatura de um ar já ligado é ela (o Conforto só escolhe a temperatura ao ligar).
 
+As temperaturas que vão para o ar (temp. no ar, mínimo e máximo permitidos) usam o **passo e a faixa do próprio
+aparelho** (ex.: de 1 em 1, de 18 a 30); o que é enviado ao ar é sempre arredondado para o passo dele. Os gatilhos
+pela temperatura da sala continuam com décimos.
+
 Mudou ali, vale na hora e fica salvo. Valores que não fazem sentido (ex.: desligar o frio acima de onde ele liga)
 são recusados com a explicação. A escolha dos sensores (temperatura, janelas, presença) fica em **Configurar**.
 

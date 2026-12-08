@@ -22,8 +22,9 @@ AMBIENTE = {"nome": "Sala", "ares": [AR1, AR2], "temperatura": TEMP, "aberturas"
 def _ar(hass, eid, estado="off", temp=24.0, ctx=None, fan=None):
     velho = hass.states.get(eid)
     fan = fan or (velho.attributes.get("fan_mode") if velho else None) or "auto"
+    extra = {k: v for k, v in (velho.attributes.items() if velho else []) if k in ("target_temp_step", "min_temp", "max_temp")}
     hass.states.async_set(eid, estado, {"temperature": temp, "hvac_modes": ["off", "cool", "heat"], "fan_mode": fan,
-                                        "fan_modes": ["quiet", "low", "med", "high", "auto"]}, context=ctx)
+                                        "fan_modes": ["quiet", "low", "med", "high", "auto"], **extra}, context=ctx)
 
 
 def _servicos(hass, chamadas):
@@ -527,3 +528,27 @@ async def test_casa_vazia_selecionavel(hass: HomeAssistant, monkeypatch, freezer
     freezer.move_to("2026-12-08 11:00:00-03:00"); await _avaliar(hass, entry)
     assert hass.states.get(AR1).state == "cool"
     assert entry.options["ambientes_clima"][0]["so_com_presenca"] is False
+
+
+async def test_passo_e_faixa_do_ar(hass: HomeAssistant, monkeypatch):
+    """Ar de 1 em 1 (18–30): campos 'no ar' seguem o aparelho e o que vai para o ar é arredondado."""
+    monkeypatch.setattr(clima_mod, "RELIGAR_MIN", clima_mod.timedelta(0))
+    entry, ch = await _montar(hass, ares=[AR1], ar_frio=22.5, limite_frio=16)
+    st = hass.states.get(AR1)
+    hass.states.async_set(AR1, st.state, {**st.attributes, "target_temp_step": 1, "min_temp": 18, "max_temp": 30})
+    await hass.async_block_till_done()
+    ent = "number.clima_sala_conforto_frio_temp_no_ar"
+    # o número da tela passa a andar de 1 em 1, de 18 a 30 (o HA lê na próxima escrita)
+    await hass.services.async_call("number", "set_value", {"entity_id": ent, "value": 22.5}, blocking=True)
+    attrs = hass.states.get(ent).attributes
+    assert (attrs["step"], attrs["min"], attrs["max"]) == (1, 18, 30)
+    assert float(hass.states.get("number.clima_sala_conforto_frio_liga_acima_de").attributes["step"]) == 0.5  # sala: décimos
+    await _ligar(hass, CONFORTO)
+    hass.states.async_set(TEMP, "26.5"); await _avaliar(hass, entry)
+    assert hass.states.get(AR1).attributes["temperature"] == 23          # 22,5 → 23
+    # eficiência: mínimo 23,5 num ar de 1 em 1 vira 24 (nunca abaixo do mínimo)
+    await hass.services.async_call("number", "set_value",
+                                   {"entity_id": "number.clima_sala_efic_frio_minimo_permitido", "value": 23.5}, blocking=True)
+    await _ligar(hass, EFICIENCIA)
+    _ar(hass, AR1, "cool", 18); await hass.async_block_till_done(); await _avaliar(hass, entry)
+    assert hass.states.get(AR1).attributes["temperature"] == 24

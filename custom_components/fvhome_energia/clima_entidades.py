@@ -222,8 +222,25 @@ class _Config(_Base):
         self._attr_icon = ICONES.get(chave)
 
 
+# temperaturas que vão para o ar: usam o passo e a faixa do próprio aparelho
+NO_AR = {"ar_frio", "ar_quente", "limite_frio", "limite_quente",
+         "mod_frio_chegou_ar", "mod_frio_subiu_ar", "mod_quente_chegou_ar", "mod_quente_caiu_ar"}
+
+
 class NumeroClima(_Config, NumberEntity):
     _attr_mode = NumberMode.BOX
+
+    @property
+    def native_step(self) -> float:
+        return self.ctl.passo_ar() if self.chave in NO_AR else self._attr_native_step
+
+    @property
+    def native_min_value(self) -> float:
+        return self.ctl.faixa_ar()[0] if self.chave in NO_AR else self._attr_native_min_value
+
+    @property
+    def native_max_value(self) -> float:
+        return self.ctl.faixa_ar()[1] if self.chave in NO_AR else self._attr_native_max_value
 
     def __init__(self, ctl: ControladorAmbiente, chave: str, mn: float, mx: float, passo: float, un: str) -> None:
         super().__init__(ctl, chave)

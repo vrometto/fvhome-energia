@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -299,7 +300,44 @@ class ControladorAmbiente:
         t = self._desligado_em.get(eid)
         return t is None or dt_util.utcnow() - t >= RELIGAR_MIN
 
+    # ------------------------------------------------------ o que o ar aceita
+    def passo_ar(self) -> float:
+        """Incremento de temperatura que os ares do cômodo aceitam (o maior entre eles)."""
+        passos = []
+        for eid in self.ares:
+            st = self.hass.states.get(eid)
+            try:
+                passos.append(float(st.attributes["target_temp_step"]))
+            except (AttributeError, KeyError, TypeError, ValueError):
+                continue
+        return max(passos) if passos else 0.5
+
+    def faixa_ar(self) -> tuple[float, float]:
+        """Temperaturas mínima e máxima que todos os ares do cômodo aceitam."""
+        mins, maxs = [], []
+        for eid in self.ares:
+            st = self.hass.states.get(eid)
+            if st is None:
+                continue
+            for chave, lista in (("min_temp", mins), ("max_temp", maxs)):
+                try:
+                    lista.append(float(st.attributes[chave]))
+                except (KeyError, TypeError, ValueError):
+                    pass
+        mn, mx = (max(mins) if mins else 16.0), (min(maxs) if maxs else 30.0)
+        return (mn, mx) if mn < mx else (16.0, 30.0)
+
+    def _arredondar(self, t: float, modo: str = "perto") -> float:
+        """Põe a temperatura no passo do ar (ex.: 22,5 → 23 num ar de 1 em 1) e dentro da faixa dele."""
+        passo = self.passo_ar()
+        f = {"cima": math.ceil, "baixo": math.floor}.get(modo, lambda x: math.floor(x + 0.5))   # 22,5 → 23
+        v = f(round(float(t) / passo, 6)) * passo
+        mn, mx = self.faixa_ar()
+        return round(min(max(v, mn), mx), 2)
+
     async def _ligar(self, eid: str, hvac: str, temp: float | None, conforto: bool = False) -> None:
+        if temp is not None:
+            temp = self._arredondar(temp)
         if conforto:
             self.do_conforto.add(eid)
         self._fase.pop(eid, None)
@@ -310,6 +348,7 @@ class ControladorAmbiente:
             await self._chamar("set_temperature", eid, temperature=temp)
 
     async def _ajustar(self, eid: str, hvac: str, temp: float) -> None:
+        temp = self._arredondar(temp)
         self._esperado[eid] = (hvac, temp, dt_util.utcnow() + JANELA_PROPRIA)
         await self._chamar("set_temperature", eid, temperature=temp)
 
@@ -503,11 +542,13 @@ class ControladorAmbiente:
                 continue
             if self._modulado.get(eid) is not None and abs(float(t) - self._modulado[eid]) < 0.01:
                 continue   # foi a própria eficiência que pôs essa temperatura
-            if st.state == HVACMode.COOL and float(t) < self.cfg["limite_frio"]:
-                await self._ajustar(eid, st.state, float(self.cfg["limite_frio"]))
+            minimo = self._arredondar(self.cfg["limite_frio"], "cima")     # nunca abaixo do mínimo
+            maximo = self._arredondar(self.cfg["limite_quente"], "baixo")  # nunca acima do máximo
+            if st.state == HVACMode.COOL and float(t) < minimo:
+                await self._ajustar(eid, st.state, minimo)
                 corrigiu = True
-            elif st.state == HVACMode.HEAT and float(t) > self.cfg["limite_quente"]:
-                await self._ajustar(eid, st.state, float(self.cfg["limite_quente"]))
+            elif st.state == HVACMode.HEAT and float(t) > maximo:
+                await self._ajustar(eid, st.state, maximo)
                 corrigiu = True
         if corrigiu:
             self.detalhe["ultima_correcao"] = dt_util.utcnow().isoformat()
@@ -542,7 +583,7 @@ class ControladorAmbiente:
             if agora - cand[1] < ESPERA_MOD:
                 continue
             chave = f"mod_{lado}_{'chegou' if fase == 'chegou' else longe_nome}"
-            vent, setp = c[f"{chave}_vent"], float(c[f"{chave}_ar"])
+            vent, setp = c[f"{chave}_vent"], self._arredondar(c[f"{chave}_ar"])
             if vent and vent != "manter" and st.attributes.get("fan_mode") != vent:
                 await self._chamar("set_fan_mode", eid, fan_mode=vent)
             self._modulado[eid] = setp
@@ -599,7 +640,7 @@ class ControladorAmbiente:
             return
         self.sinal = sinal
         hvac = HVACMode.COOL if sinal > 0 else HVACMode.HEAT
-        setp = self._setpoint(sinal)
+        setp = self._arredondar(self._setpoint(sinal))
         self.detalhe["temperatura_no_ar"] = setp
         disponiveis = self._disponiveis()
         quero = self._quantos(sinal, temp, ligados, disponiveis)
