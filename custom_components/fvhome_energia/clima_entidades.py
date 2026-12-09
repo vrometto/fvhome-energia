@@ -133,6 +133,8 @@ class StatusClima(_Base, SensorEntity, RestoreEntity):
         pausa = dt_util.parse_datetime(str(ultimo.attributes.get("pausa_ate"))) if ultimo else None
         if pausa and pausa > dt_util.utcnow() and self.ctl.pausa_ate is None:
             self.ctl.pausa_ate = pausa
+        if ultimo and ultimo.attributes.get("ultimo_ajuste_manual") and self.ctl.ultimo_manual is None:
+            self.ctl.ultimo_manual = str(ultimo.attributes["ultimo_ajuste_manual"])
         # quem o Conforto tinha ligado continua sendo dele depois de reiniciar
         if ultimo and isinstance(ultimo.attributes.get("ligados_pelo_conforto"), list):
             self.ctl.do_conforto.update(e for e in ultimo.attributes["ligados_pelo_conforto"] if e in self.ctl.ares)
@@ -145,6 +147,8 @@ class StatusClima(_Base, SensorEntity, RestoreEntity):
     def extra_state_attributes(self) -> dict:
         attrs = {k: v for k, v in self.ctl.detalhe.items() if v not in (None, [])}
         attrs["ligados_pelo_conforto"] = sorted(self.ctl.do_conforto)
+        if self.ctl.ultimo_manual:
+            attrs["ultimo_ajuste_manual"] = self.ctl.ultimo_manual
         return attrs
 
 

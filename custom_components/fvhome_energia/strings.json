@@ -150,7 +150,7 @@
           "operacao": "Só resfriar, só aquecer, ou Automático (escolhe frio ou quente pela temperatura). Os campos do lado que não for usado são ignorados.",
           "ar_frio": "O que o ar recebe ao ligar no frio. Pode ser diferente dos limites acima (ex.: liga a 26, programa 23, desliga a 24).",
           "ar_quente": "O que o ar recebe ao ligar no quente.",
-          "horario_fim": "Pode passar da meia-noite (ex.: das 09:00 até 00:00). Deixe os dois vazios para funcionar o dia todo."
+          "horario_fim": "Pode passar da meia-noite (ex.: das 09:00 até 00:00). Campo vazio vale como 00:00; início e fim iguais (ou os dois vazios) = o dia todo."
         }
       },
       "clima_rapido": {

@@ -288,8 +288,7 @@ class OpcoesClima(OptionsFlow):
             elif entrada["operacao"] == "automatico" and (entrada["quente_desliga"] >= entrada["frio_liga"]
                                                           or entrada["quente_liga"] >= entrada["frio_desliga"]):
                 erros["quente_desliga"] = "faixas_cruzadas"
-            elif bool(entrada.get("horario_inicio")) != bool(entrada.get("horario_fim")):
-                erros["horario_fim"] = "horario_incompleto"
+
             else:
                 novo = {"id": atual.get("id") or uuid.uuid4().hex[:8], **entrada, "nome": nome}
                 if atual.get("area_id"):

@@ -588,3 +588,44 @@ async def test_aproveitamento_solar(hass: HomeAssistant, monkeypatch, freezer):
     hass.states.async_set(TEMP, "23.5"); await _avaliar(hass, entry)
     assert hass.states.get(SOL).state == "aguardando"
     assert hass.states.get(AR1).state == "off"
+
+
+async def test_mostra_quem_mexeu(hass: HomeAssistant, monkeypatch, hass_admin_user):
+    from homeassistant.core import Context
+    monkeypatch.setattr(clima_mod, "RELIGAR_MIN", clima_mod.timedelta(0))
+    entry, _ = await _montar(hass, ares=[AR1])
+    await _ligar(hass, CONFORTO)
+    hass.states.async_set(TEMP, "26.5"); await _avaliar(hass, entry)
+    assert hass.states.get(AR1).state == "cool"
+    # alguém pelo dash/app (usuário do HA) muda para 24
+    _ar(hass, AR1, "cool", 24, Context(user_id=hass_admin_user.id)); await hass.async_block_till_done()
+    await _avaliar(hass, entry)
+    st = hass.states.get(STATUS)
+    assert st.state == "manual"
+    texto = st.attributes["ultimo_ajuste_manual"]
+    assert f"usuário {hass_admin_user.name}" in texto and "cool 23.0° → cool 24°" in texto
+    # automação: o contexto do ar é o mesmo da automação que rodou
+    ctx = Context()
+    hass.states.async_set("automation.aromatizador", "on", {"friendly_name": "Aromatizador"}, context=ctx)
+    _ar(hass, AR1, "cool", 25, ctx); await hass.async_block_till_done()
+    await _avaliar(hass, entry)
+    assert "automação Aromatizador" in hass.states.get(STATUS).attributes["ultimo_ajuste_manual"]
+    # os comandos da própria integração não aparecem como manual
+    await hass.services.async_call("button", "press", {"entity_id": "button.clima_sala_retomar_automatico"}, blocking=True)
+    antes = hass.states.get(STATUS).attributes["ultimo_ajuste_manual"]
+    await _avaliar(hass, entry)
+    assert hass.states.get(STATUS).state == "resfriando"
+    assert hass.states.get(STATUS).attributes["ultimo_ajuste_manual"] == antes
+
+
+async def test_horario_com_fim_vazio(hass: HomeAssistant, monkeypatch, freezer):
+    """Início 09:00 e fim não gravado = 09:00 até meia-noite (como a tela mostra)."""
+    monkeypatch.setattr(clima_mod, "RELIGAR_MIN", clima_mod.timedelta(0))
+    await hass.config.async_set_time_zone("America/Sao_Paulo")
+    freezer.move_to("2026-12-09 08:30:00-03:00")
+    entry, _ = await _montar(hass, ares=[AR1], horario_inicio="09:00:00")
+    await _ligar(hass, CONFORTO)
+    hass.states.async_set(TEMP, "27"); await _avaliar(hass, entry)
+    assert hass.states.get(AR1).state == "off" and hass.states.get(STATUS).state == "fora_horario"
+    freezer.move_to("2026-12-09 09:01:00-03:00"); await _avaliar(hass, entry)
+    assert hass.states.get(AR1).state == "cool"

@@ -150,6 +150,7 @@ class ControladorAmbiente:
         self._candidato: dict[str, tuple[str, datetime]] = {}
         self._modulado: dict[str, float] = {}                   # último setpoint posto pela eficiência
         self.do_conforto: set[str] = set()                      # ares que o Conforto ligou (só esses ele desliga)
+        self.ultimo_manual: str | None = None                   # quem mexeu por último (mostrado no status)
         self._eram_do_conforto: set[str] = set()
         self._pronto = False
         self._visto: dict[str, tuple[str, Any]] = {}
@@ -246,7 +247,21 @@ class ControladorAmbiente:
     def _mudou_ar(self, event: Event[EventStateChangedData]) -> None:
         self.agendar()
 
-    def _detectar_manual(self) -> None:
+    async def _origem(self, st: State) -> str:
+        """Quem mudou o ar: automação/script (pelo contexto), usuário do HA (dash/app/Alexa) ou desconhecido."""
+        ctx = st.context
+        if ctx is not None:
+            for dominio in ("automation", "script"):
+                for outro in self.hass.states.async_all(dominio):
+                    if outro.context is not None and outro.context.id in (ctx.id, ctx.parent_id):
+                        return f"{'automação' if dominio == 'automation' else 'script'} {outro.name}"
+            if ctx.user_id:
+                usuario = await self.hass.auth.async_get_user(ctx.user_id)
+                nome = usuario.name if usuario else ctx.user_id[:8]
+                return f"usuário {nome}"
+        return "origem desconhecida (fora do Home Assistant ou do próprio aparelho)"
+
+    async def _detectar_manual(self) -> None:
         """Compara cada ar com o último estado visto: mudança que não veio de nós = controle remoto/app."""
         for eid in self.ares:
             st = self.hass.states.get(eid)
@@ -258,6 +273,16 @@ class ControladorAmbiente:
             if visto is None or visto == atual or self._e_nosso(eid, st, visto):
                 continue
             # alguém mexeu no ar: daqui em diante ele é "manual" e o Conforto não desliga nem ajusta
+            origem = await self._origem(st)
+            mudou = f"{visto[0]} {visto[1]}° → {atual[0]} {atual[1]}°".replace(" None°", "")
+            self.ultimo_manual = f"{dt_util.now().strftime('%d/%m %H:%M')} · {st.name}: {mudou} · por {origem}"
+            _LOGGER.info("Clima %s: %s mudado por %s (%s)", self.nome, eid, origem, mudou)
+            try:
+                from homeassistant.components.logbook import async_log_entry
+                async_log_entry(self.hass, f"Clima · {self.nome}",
+                                f"ar em uso manual — {mudou}, por {origem}", DOMAIN)
+            except Exception:  # noqa: BLE001 - logbook é só um extra
+                pass
             self.do_conforto.discard(eid)
             self._desligados_por_abertura.pop(eid, None)
             if self.dados is not None and not self.dados.geral:
@@ -265,7 +290,6 @@ class ControladorAmbiente:
             if self.modo == "conforto" and st.state == HVACMode.OFF:
                 # desligou na mão: o Conforto espera antes de poder religar
                 self.pausa_ate = dt_util.utcnow() + timedelta(minutes=float(self.cfg["pausa_manual"]))
-                _LOGGER.debug("Clima %s: %s desligado na mão, conforto espera até %s", self.nome, eid, self.pausa_ate)
 
     def _atualizar_visto(self) -> None:
         for eid in self.ares:
@@ -374,7 +398,7 @@ class ControladorAmbiente:
     async def avaliar(self) -> None:
         async with self._lock:
             try:
-                self._detectar_manual()
+                await self._detectar_manual()
                 await self._avaliar()
                 self._atualizar_visto()
             except Exception:  # noqa: BLE001
@@ -384,9 +408,9 @@ class ControladorAmbiente:
 
     # ------------------------------------------------------- horário/presença
     def _no_horario(self) -> bool:
-        ini, fim = self.cfg.get("horario_inicio"), self.cfg.get("horario_fim")
-        if not ini or not fim:
-            return True
+        # campo vazio vale como 00:00 — igual ao que a tela mostra (início 09:00 e fim vazio = 09:00 até meia-noite)
+        ini = self.cfg.get("horario_inicio") or "00:00:00"
+        fim = self.cfg.get("horario_fim") or "00:00:00"
         ini, fim = dt_util.parse_time(str(ini)), dt_util.parse_time(str(fim))
         if ini is None or fim is None or ini == fim:
             return True

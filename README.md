@@ -159,6 +159,8 @@ o ar na mão, o Conforto espera o tempo configurado (padrão 60 min) antes de po
 **Conforto · só ligar com alguém em casa** (ligado por padrão): desligado, o Conforto funciona com a casa vazia
 (ex.: casa climatizada para os animais) e mantém os ares dele; o "Casa vazia: desligar após" passa a desligar só
 os ares esquecidos ligados na mão.
+**Quem mexeu:** o atributo *ultimo_ajuste_manual* do Status (e o Diário de bordo do HA) mostram quando, o que mudou
+e a origem — usuário do HA (dash, app, Alexa), automação/script ou origem desconhecida.
 **Retomar automático** entrega ao Conforto os ares em uso manual. Ar esquecido ligado é desligado pelo fim do
 horário, pela casa vazia ou pela janela aberta.
 **Janela/porta aberta** (com conforto ou eficiência ligados): depois do tempo configurado, desliga os ares do ambiente;
