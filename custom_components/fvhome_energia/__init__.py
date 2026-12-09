@@ -88,7 +88,7 @@ async def _setup_clima(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Climatização: sem token e sem portal — só controla os ares localmente."""
     from .clima import ControladorAmbiente, DadosClima
 
-    dados = DadosClima(hass=hass, entry=entry)
+    dados = DadosClima(hass=hass, entry=entry, sensor_sobra=entry.options.get("sensor_sobra"))
     for amb in entry.options.get(CONF_AMBIENTES_CLIMA, []) or []:
         dados.controladores[amb["id"]] = ControladorAmbiente(hass, entry.entry_id, amb, dados)
     entry.runtime_data = dados

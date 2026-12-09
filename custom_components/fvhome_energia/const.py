@@ -1,6 +1,6 @@
 """Constantes da integração FV Home Energia."""
 DOMAIN = "fvhome_energia"
-VERSAO = "0.5.6"
+VERSAO = "0.6.0"
 
 URL_PADRAO = "https://app.fvhome.com.br/api/relatorio"
 
@@ -25,7 +25,8 @@ CONF_TIPO = "tipo"
 TIPO_RELATORIO = "relatorio"
 TIPO_CLIMA = "clima"
 CONF_TOKEN_CLIMA = "token_clima"          # opcional; reservado para liberar o módulo no futuro
-CONF_AMBIENTES_CLIMA = "ambientes_clima"  # [{id, nome, ares, temperatura, aberturas, ...}]
+CONF_AMBIENTES_CLIMA = "ambientes_clima"
+CONF_SENSOR_SOBRA = "sensor_sobra"           # potência de sobra (W) mandada para a rede — vale para a casa toda  # [{id, nome, ares, temperatura, aberturas, ...}]
 
 PADROES_AMBIENTE = {
     "operacao": "resfriar",       # resfriar | aquecer | automatico (escolhe frio/quente pela temperatura)
@@ -57,7 +58,13 @@ PADROES_AMBIENTE = {
     "pausa_manual": 60,           # min de pausa do conforto após ajuste no controle remoto
     "desligar_fora_horario": True,  # ao fim do horário de funcionamento, desliga os ares uma vez
     "tempo_sem_presenca": 30,     # min sem ninguém em casa antes de desligar (0 = nunca)
-    "so_com_presenca": True,      # conforto só liga com alguém em casa (desligado: funciona com a casa vazia)
+    "so_com_presenca": True,
+    # aproveitamento solar (opcional): com sobra mandando energia para a rede, refresca/aquece um pouco mais
+    "solar_ativo": False,
+    "solar_sobra_min": 1000,      # W de sobra para entrar no modo sol
+    "solar_sobra_sair": 100,      # W: abaixo disso sai do modo sol
+    "solar_tempo": 10,            # min que a condição precisa durar para entrar/sair
+    "solar_ajuste": 1.5,          # °C: no frio os limites descem isso; no quente, sobem      # conforto só liga com alguém em casa (desligado: funciona com a casa vazia)
 }
 
 

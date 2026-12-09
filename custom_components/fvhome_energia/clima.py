@@ -43,6 +43,7 @@ EXTRA_TODOS = 1.5   # °C além do ponto de ligar: com mais de um ar no ambiente
 class DadosClima:
     controladores: dict[str, ControladorAmbiente] = field(default_factory=dict)
     geral: bool = True   # chave "Climatização da casa"
+    sensor_sobra: str | None = None   # aproveitamento solar: sobra (W) mandada para a rede
     hass: HomeAssistant | None = None
     entry: Any = None
     salvando: bool = False   # mudança feita pela página do dispositivo: salva sem recarregar
@@ -101,6 +102,8 @@ def validar_limites(c: dict[str, Any]) -> str | None:
         return "Eficiência no frio: o 'se subir para' precisa ser maior que o 'ao chegar em'."
     if f("mod_quente_caiu") >= f("mod_quente_chegou"):
         return "Eficiência no quente: o 'se cair para' precisa ser menor que o 'ao chegar em'."
+    if f("solar_sobra_sair") >= f("solar_sobra_min"):
+        return "Aproveitamento solar: a sobra para sair precisa ser menor que a sobra para entrar."
     if f("limite_quente") < f("limite_frio"):
         return "O máximo do quente não pode ser menor que o mínimo do frio."
     return None
@@ -116,6 +119,9 @@ class ControladorAmbiente:
         self.dados = dados
         cfg = normalizar_ambiente(cfg)
         self.cfg = {**PADROES_AMBIENTE, **cfg}
+        self.ef: dict[str, Any] = dict(self.cfg)   # cfg em uso agora (com o ajuste do modo sol, se ativo)
+        self.solar = "desligado"                   # desligado | aguardando | aproveitando
+        self._solar_desde: datetime | None = None
         self.id: str = cfg["id"]
         self.nome: str = cfg["nome"]
         self.ares: list[str] = list(cfg.get("ares") or [])
@@ -205,6 +211,7 @@ class ControladorAmbiente:
         if erro:
             raise ServiceValidationError(erro)
         self.cfg = novo
+        self.ef = self._cfg_efetiva()
         if chave == "operacao":
             self.operacao = valor
             self.sinal = -1 if valor == "aquecer" else +1
@@ -400,6 +407,50 @@ class ControladorAmbiente:
             return st.state == "home"
         return st.state == STATE_ON
 
+    # ------------------------------------------------------- aproveitamento solar
+    FRIO_SOL = ("frio_liga", "frio_desliga", "ar_frio", "limite_frio", "mod_frio_chegou", "mod_frio_subiu",
+                "mod_frio_chegou_ar", "mod_frio_subiu_ar")
+    QUENTE_SOL = ("quente_liga", "quente_desliga", "ar_quente", "limite_quente", "mod_quente_chegou",
+                  "mod_quente_caiu", "mod_quente_chegou_ar", "mod_quente_caiu_ar")
+
+    def _cfg_efetiva(self) -> dict[str, Any]:
+        """No modo sol, todos os limites do frio descem e os do quente sobem o 'ajuste' (a casa guarda o frio/calor)."""
+        if self.solar != "aproveitando":
+            return dict(self.cfg)
+        d = float(self.cfg["solar_ajuste"])
+        ef = dict(self.cfg)
+        for k in self.FRIO_SOL:
+            ef[k] = float(ef[k]) - d
+        for k in self.QUENTE_SOL:
+            ef[k] = float(ef[k]) + d
+        return ef
+
+    def _atualizar_solar(self, agora: datetime) -> None:
+        sensor = getattr(self.dados, "sensor_sobra", None) if self.dados is not None else None
+        if not self.cfg.get("solar_ativo") or not sensor:
+            self.solar, self._solar_desde = "desligado", None
+            return
+        sobra = _num(self.hass.states.get(sensor))
+        espera = timedelta(minutes=float(self.cfg["solar_tempo"]))
+        if self.solar == "aproveitando":
+            saindo = sobra is None or sobra <= float(self.cfg["solar_sobra_sair"])
+            if not saindo:
+                self._solar_desde = None
+            else:
+                self._solar_desde = self._solar_desde or agora
+                if agora - self._solar_desde >= espera:
+                    self.solar, self._solar_desde = "aguardando", None
+        else:
+            self.solar = "aguardando" if self.solar == "desligado" else self.solar
+            entrando = sobra is not None and sobra >= float(self.cfg["solar_sobra_min"])
+            if not entrando:
+                self._solar_desde = None
+            else:
+                self._solar_desde = self._solar_desde or agora
+                if agora - self._solar_desde >= espera:
+                    self.solar, self._solar_desde = "aproveitando", None
+        self.detalhe["sobra_solar"] = sobra
+
     def _temperatura(self) -> float | None:
         """Sensor do cômodo; sem sensor, a temperatura que o próprio ar informa (o principal disponível)."""
         if self.sensor_temp:
@@ -427,6 +478,9 @@ class ControladorAmbiente:
                         "no_horario": no_horario, "presenca": presente,
                         "pausa_ate": self.pausa_ate.isoformat() if self.pausa_ate else None}
 
+        self._atualizar_solar(agora)
+        self.ef = self._cfg_efetiva()
+        self.detalhe["solar"] = self.solar
         conforto = self.modo == "conforto"
         saiu_do_horario = self._estava_no_horario is True and not no_horario
         self._estava_no_horario = no_horario
@@ -528,10 +582,10 @@ class ControladorAmbiente:
     def _setpoint(self, sinal: int) -> float:
         """Temperatura programada no ar; com a eficiência ligada respeita os limites (ex.: nunca abaixo de 23 °C)."""
         if sinal > 0:
-            t = float(self.cfg["ar_frio"])
-            return max(t, float(self.cfg["limite_frio"])) if self.eficiencia else t
-        t = float(self.cfg["ar_quente"])
-        return min(t, float(self.cfg["limite_quente"])) if self.eficiencia else t
+            t = float(self.ef["ar_frio"])
+            return max(t, float(self.ef["limite_frio"])) if self.eficiencia else t
+        t = float(self.ef["ar_quente"])
+        return min(t, float(self.ef["limite_quente"])) if self.eficiencia else t
 
     async def _eficiencia(self, ligados: list[str]) -> bool:
         corrigiu = False
@@ -542,8 +596,8 @@ class ControladorAmbiente:
                 continue
             if self._modulado.get(eid) is not None and abs(float(t) - self._modulado[eid]) < 0.01:
                 continue   # foi a própria eficiência que pôs essa temperatura
-            minimo = self._arredondar(self.cfg["limite_frio"], "cima")     # nunca abaixo do mínimo
-            maximo = self._arredondar(self.cfg["limite_quente"], "baixo")  # nunca acima do máximo
+            minimo = self._arredondar(self.ef["limite_frio"], "cima")     # nunca abaixo do mínimo
+            maximo = self._arredondar(self.ef["limite_quente"], "baixo")  # nunca acima do máximo
             if st.state == HVACMode.COOL and float(t) < minimo:
                 await self._ajustar(eid, st.state, minimo)
                 corrigiu = True
@@ -565,7 +619,7 @@ class ControladorAmbiente:
         agora = dt_util.utcnow()
         for eid in ligados:
             st = self.hass.states.get(eid)
-            c = self.cfg
+            c = self.ef
             if st.state == HVACMode.COOL:
                 lado, longe_nome = "frio", "subiu"
                 fase = "chegou" if temp <= float(c["mod_frio_chegou"]) else "longe" if temp >= float(c["mod_frio_subiu"]) else None
@@ -605,19 +659,19 @@ class ControladorAmbiente:
             return +1
         if HVACMode.HEAT in modos:
             return -1
-        if temp >= float(self.cfg["frio_liga"]):
+        if temp >= float(self.ef["frio_liga"]):
             return +1
-        if temp <= float(self.cfg["quente_liga"]):
+        if temp <= float(self.ef["quente_liga"]):
             return -1
         return None
 
     def _quantos(self, sinal: int, temp: float, ligados: list[str], disponiveis: list[str]) -> int:
         """Quantos ares devem ficar ligados, pelos limites de ligar/desligar do ambiente."""
         if sinal > 0:
-            liga, desliga = float(self.cfg["frio_liga"]), float(self.cfg["frio_desliga"])
+            liga, desliga = float(self.ef["frio_liga"]), float(self.ef["frio_desliga"])
             d = temp                      # quanto maior, mais precisa de frio
         else:
-            liga, desliga = -float(self.cfg["quente_liga"]), -float(self.cfg["quente_desliga"])
+            liga, desliga = -float(self.ef["quente_liga"]), -float(self.ef["quente_desliga"])
             d = -temp                     # espelha o quente para usar a mesma régua
         meio = (liga + desliga) / 2
         if d <= desliga:

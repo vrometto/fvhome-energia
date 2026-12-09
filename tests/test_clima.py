@@ -552,3 +552,39 @@ async def test_passo_e_faixa_do_ar(hass: HomeAssistant, monkeypatch):
     await _ligar(hass, EFICIENCIA)
     _ar(hass, AR1, "cool", 18); await hass.async_block_till_done(); await _avaliar(hass, entry)
     assert hass.states.get(AR1).attributes["temperature"] == 24
+
+
+async def test_aproveitamento_solar(hass: HomeAssistant, monkeypatch, freezer):
+    """Com sobra ≥ 1000 W por 10 min, os limites do frio descem 1,5 °C; sem sobra por 10 min, voltam."""
+    monkeypatch.setattr(clima_mod, "RELIGAR_MIN", clima_mod.timedelta(0))
+    freezer.move_to("2026-12-09 12:00:00-03:00")
+    SOBRA, SOL = "sensor.energiasobra", "sensor.clima_sala_solar_situacao"
+    hass.states.async_set(SOBRA, "0", {"device_class": "power", "unit_of_measurement": "W"})
+    entry, _ = await _montar(hass, ares=[AR1])
+    # escolhe o sensor de sobra em Configurar
+    r = await hass.config_entries.options.async_init(entry.entry_id)
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "clima_solar"})
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"sensor_sobra": SOBRA})
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "clima_salvar"})
+    await hass.async_block_till_done()
+    assert entry.options["sensor_sobra"] == SOBRA
+    await _ligar(hass, CONFORTO)
+    assert hass.states.get(SOL).state == "desligado"
+    await _ligar(hass, "switch.clima_sala_solar_aproveitar_sobra")
+    hass.states.async_set(TEMP, "25"); await _avaliar(hass, entry)
+    assert hass.states.get(AR1).state == "off" and hass.states.get(SOL).state == "aguardando"
+    hass.states.async_set(SOBRA, "1800"); await _avaliar(hass, entry)          # começou a sobrar
+    assert hass.states.get(AR1).state == "off"                                 # ainda não deu 10 min
+    freezer.move_to("2026-12-09 12:11:00-03:00"); await _avaliar(hass, entry)
+    assert hass.states.get(SOL).state == "aproveitando"
+    st = hass.states.get(AR1)
+    assert st.state == "cool" and st.attributes["temperature"] == 21.5         # liga a 24,5 (26-1,5), ar 23-1,5
+    # o ar consome a sobra, mas ainda sobra 300 W: continua aproveitando
+    hass.states.async_set(SOBRA, "300"); await _avaliar(hass, entry)
+    assert hass.states.get(SOL).state == "aproveitando"
+    # nuvem: sobra some por 10 min → volta ao normal (desliga em 24, não em 22,5)
+    hass.states.async_set(SOBRA, "0"); await _avaliar(hass, entry)
+    freezer.move_to("2026-12-09 12:22:00-03:00")
+    hass.states.async_set(TEMP, "23.5"); await _avaliar(hass, entry)
+    assert hass.states.get(SOL).state == "aguardando"
+    assert hass.states.get(AR1).state == "off"

@@ -15,7 +15,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .clima_auto import montar_ambientes
 from .const import (
-    CONF_AMBIENTES_CLIMA, CONF_TIPO, CONF_TOKEN_CLIMA, PADROES_AMBIENTE, TIPO_CLIMA, TIPO_RELATORIO,
+    CONF_AMBIENTES_CLIMA, CONF_SENSOR_SOBRA, CONF_TIPO, CONF_TOKEN_CLIMA, PADROES_AMBIENTE, TIPO_CLIMA, TIPO_RELATORIO,
     normalizar_ambiente,
     CONF_AMBIENTES, CONF_BATERIAS, CONF_CASA, CONF_ENVIO_AUTOMATICO, CONF_STATUS_ONLINE,
     CONF_POTENCIA_CASA, CONF_SO_CONSUMO, CONF_TEMP_EXTERNA,
@@ -240,7 +240,8 @@ class OpcoesClima(OptionsFlow):
         return await self.async_step_clima_menu()
 
     async def async_step_clima_menu(self, entrada: dict[str, Any] | None = None) -> ConfigFlowResult:
-        menu = ["clima_rapido", "clima_ambiente"] + (["clima_escolher", "clima_remover"] if self.amb else []) + ["clima_salvar"]
+        menu = (["clima_rapido", "clima_ambiente"] + (["clima_escolher", "clima_remover"] if self.amb else [])
+                + ["clima_solar", "clima_salvar"])
         nomes = ", ".join(a["nome"] for a in self.amb) or "nenhum"
         self._editando = None
         return self.async_show_menu(step_id="clima_menu", menu_options=menu,
@@ -314,5 +315,23 @@ class OpcoesClima(OptionsFlow):
             multiple=True, mode=sel.SelectSelectorMode.LIST))})
         return self.async_show_form(step_id="clima_remover", data_schema=esquema)
 
+    async def async_step_clima_solar(self, entrada: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Aproveitamento solar: o sensor de sobra vale para a casa toda; o resto é por cômodo."""
+        if entrada is not None:
+            self._sobra = entrada.get(CONF_SENSOR_SOBRA) or ""
+            return await self.async_step_clima_menu()
+        atual = getattr(self, "_sobra", None)
+        atual = self.config_entry.options.get(CONF_SENSOR_SOBRA) if atual is None else atual
+        esquema = vol.Schema({vol.Optional(CONF_SENSOR_SOBRA, description={"suggested_value": atual or None}):
+                              _ent("sensor", "power")})
+        return self.async_show_form(step_id="clima_solar", data_schema=esquema)
+
     async def async_step_clima_salvar(self, entrada: dict[str, Any] | None = None) -> ConfigFlowResult:
-        return self.async_create_entry(data={**self.config_entry.options, CONF_AMBIENTES_CLIMA: self.amb})
+        dados = {**self.config_entry.options, CONF_AMBIENTES_CLIMA: self.amb}
+        sobra = getattr(self, "_sobra", None)
+        if sobra is not None:
+            if sobra:
+                dados[CONF_SENSOR_SOBRA] = sobra
+            else:
+                dados.pop(CONF_SENSOR_SOBRA, None)
+        return self.async_create_entry(data=dados)

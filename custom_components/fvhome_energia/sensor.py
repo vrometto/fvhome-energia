@@ -22,8 +22,9 @@ def _device(entry: FVConfigEntry) -> DeviceInfo:
 async def async_setup_entry(hass: HomeAssistant, entry: FVConfigEntry,
                             add: AddConfigEntryEntitiesCallback) -> None:
     if entry.data.get(CONF_TIPO) == TIPO_CLIMA:
-        from .clima_entidades import StatusClima, TemperaturaClima
-        add([e for c in entry.runtime_data.controladores.values() for e in (StatusClima(c), TemperaturaClima(c))])
+        from .clima_entidades import SolarSituacao, StatusClima, TemperaturaClima
+        add([e for c in entry.runtime_data.controladores.values()
+             for e in (StatusClima(c), TemperaturaClima(c), SolarSituacao(c))])
         return
     ents: list[SensorEntity] = [UltimoEnvio(entry)]
     for origem in entry.options.get(CONF_TENSAO_FASES, []) or []:

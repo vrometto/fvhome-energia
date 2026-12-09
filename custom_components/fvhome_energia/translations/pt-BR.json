@@ -98,7 +98,8 @@
           "clima_ambiente": "Adicionar cômodo com todas as opções",
           "clima_escolher": "Ajustar um cômodo",
           "clima_remover": "Remover cômodos",
-          "clima_salvar": "Salvar e sair"
+          "clima_salvar": "Salvar e sair",
+          "clima_solar": "Aproveitamento solar (sensor de sobra)"
         }
       },
       "clima_escolher": {
@@ -161,6 +162,16 @@
         "data_description": {
           "ares": "Já vêm marcados os ares que ainda não estão em nenhum cômodo."
         }
+      },
+      "clima_solar": {
+        "title": "Aproveitamento solar",
+        "description": "Escolha o sensor da **potência que sobra e vai para a rede** (W). Ele vale para a casa toda. Depois, em cada cômodo, ligue **Solar · aproveitar sobra** e ajuste as premissas na seção Configuração. No modo sol, todos os limites do frio descem (e os do quente sobem) o *ajuste de temperatura*: a casa aproveita a energia do sol para guardar frio. Vale mais para quem conectou o solar depois de 2023, tem bateria ou Tarifa Branca.",
+        "data": {
+          "sensor_sobra": "Sensor de sobra para a rede (W)"
+        },
+        "data_description": {
+          "sensor_sobra": "Deixe vazio para desligar o aproveitamento solar na casa toda."
+        }
       }
     },
     "error": {
@@ -207,6 +218,15 @@
       },
       "temperatura_clima": {
         "name": "Temperatura do cômodo"
+      },
+      "solar_situacao": {
+        "name": "Solar · situação",
+        "state": {
+          "desligado": "Desligado",
+          "aguardando": "Aguardando sobra",
+          "aproveitando": "Aproveitando o sol",
+          "sem_sensor": "Falta o sensor de sobra (Configurar)"
+        }
       }
     },
     "button": {
@@ -235,6 +255,9 @@
       },
       "so_com_presenca": {
         "name": "Conforto · só ligar com alguém em casa"
+      },
+      "solar_ativo": {
+        "name": "Solar · aproveitar sobra"
       }
     },
     "number": {
@@ -294,6 +317,18 @@
       },
       "mod_quente_caiu_ar": {
         "name": "Efic. quente 2 · temp. no ar"
+      },
+      "solar_sobra_min": {
+        "name": "Solar · sobra para entrar"
+      },
+      "solar_sobra_sair": {
+        "name": "Solar · sobra para sair"
+      },
+      "solar_tempo": {
+        "name": "Solar · tempo para entrar/sair"
+      },
+      "solar_ajuste": {
+        "name": "Solar · ajuste de temperatura"
       }
     },
     "select": {

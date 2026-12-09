@@ -94,6 +94,24 @@ pela temperatura da sala continuam com décimos.
 Mudou ali, vale na hora e fica salvo. Valores que não fazem sentido (ex.: desligar o frio acima de onde ele liga)
 são recusados com a explicação. A escolha dos sensores (temperatura, janelas, presença) fica em **Configurar**.
 
+### Aproveitamento solar (opcional)
+
+Em **Configurar → Aproveitamento solar** escolha o sensor da potência que **sobra e vai para a rede** (W).
+Em cada cômodo, ligue **Solar · aproveitar sobra** e ajuste na seção Configuração:
+
+| Premissa | Padrão |
+|---|---|
+| Solar · sobra para entrar | 1000 W |
+| Solar · sobra para sair | 100 W |
+| Solar · tempo para entrar/sair | 10 min |
+| Solar · ajuste de temperatura | 1,5 °C |
+
+Com sobra acima do valor de entrada pelo tempo configurado, o cômodo entra no **modo sol**: todos os limites
+do frio (liga, desliga, temperatura no ar, eficiência, mínimo permitido) descem o ajuste — e os do quente sobem.
+A casa usa a energia do sol para guardar frio. Quando a sobra cai abaixo do valor de saída pelo mesmo tempo,
+volta ao normal. O sensor **Solar · situação** mostra *Desligado*, *Aguardando sobra* ou *Aproveitando o sol*.
+Compensa mais para quem conectou o solar depois de 2023, tem bateria ou Tarifa Branca.
+
 ### Todas as opções
 
 Em **Configurar → Ajustar um cômodo** (ou *Adicionar cômodo com todas as opções*) cada cômodo tem:

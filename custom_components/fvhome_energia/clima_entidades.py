@@ -9,7 +9,7 @@ from homeassistant.components.select import SelectEntity
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.components.time import TimeEntity
-from homeassistant.const import EntityCategory, UnitOfTemperature, UnitOfTime
+from homeassistant.const import EntityCategory, UnitOfPower, UnitOfTemperature, UnitOfTime
 from homeassistant.util import dt as dt_util
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import Entity
@@ -197,6 +197,10 @@ NUMEROS = [
     ("mod_quente_chegou_ar", 16, 30, 0.5, "°C"),
     ("mod_quente_caiu", 5, 30, 0.1, "°C"),
     ("mod_quente_caiu_ar", 16, 30, 0.5, "°C"),
+    ("solar_sobra_min", 100, 20000, 50, "W"),
+    ("solar_sobra_sair", 0, 20000, 50, "W"),
+    ("solar_tempo", 1, 120, 1, "min"),
+    ("solar_ajuste", 0.5, 5, 0.5, "°C"),
     ("tempo_aberta", 0, 60, 1, "min"),
     ("pausa_manual", 0, 480, 5, "min"),
     ("tempo_sem_presenca", 0, 480, 5, "min"),
@@ -205,6 +209,8 @@ ICONES = {"frio_liga": "mdi:snowflake-alert", "frio_desliga": "mdi:snowflake-off
           "quente_liga": "mdi:fire-alert", "quente_desliga": "mdi:fire-off", "ar_quente": "mdi:sun-thermometer",
           "limite_frio": "mdi:leaf", "limite_quente": "mdi:leaf", "tempo_aberta": "mdi:window-open-variant",
           "pausa_manual": "mdi:hand-back-right",
+          "solar_sobra_min": "mdi:solar-power-variant", "solar_sobra_sair": "mdi:solar-power-variant-outline",
+          "solar_tempo": "mdi:timer-sand", "solar_ajuste": "mdi:sun-thermometer-outline",
           "mod_frio_chegou": "mdi:snowflake-check", "mod_frio_chegou_ar": "mdi:snowflake-thermometer",
           "mod_frio_subiu": "mdi:snowflake-alert", "mod_frio_subiu_ar": "mdi:snowflake-thermometer",
           "mod_quente_chegou": "mdi:fire-circle", "mod_quente_chegou_ar": "mdi:sun-thermometer",
@@ -245,9 +251,14 @@ class NumeroClima(_Config, NumberEntity):
     def __init__(self, ctl: ControladorAmbiente, chave: str, mn: float, mx: float, passo: float, un: str) -> None:
         super().__init__(ctl, chave)
         self._attr_native_min_value, self._attr_native_max_value, self._attr_native_step = mn, mx, passo
-        if un == "°C":
+        if un == "°C" and chave == "solar_ajuste":
+            self._attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS   # diferença, não temperatura
+        elif un == "°C":
             self._attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
             self._attr_device_class = NumberDeviceClass.TEMPERATURE
+        elif un == "W":
+            self._attr_native_unit_of_measurement = UnitOfPower.WATT
+            self._attr_device_class = NumberDeviceClass.POWER
         else:
             self._attr_native_unit_of_measurement = UnitOfTime.MINUTES
 
@@ -362,3 +373,38 @@ class SoComPresenca(_Config, SwitchEntity):
     async def async_turn_off(self, **kwargs) -> None:
         await self.ctl.definir_cfg("so_com_presenca", False)
         self.async_write_ha_state()
+
+
+class SolarAtivo(_Config, SwitchEntity):
+    """Aproveitamento solar neste cômodo (desligado por padrão)."""
+
+    def __init__(self, ctl: ControladorAmbiente) -> None:
+        super().__init__(ctl, "solar_ativo")
+        self._attr_icon = "mdi:solar-power"
+
+    @property
+    def is_on(self) -> bool:
+        return bool(self.ctl.cfg.get("solar_ativo"))
+
+    async def async_turn_on(self, **kwargs) -> None:
+        await self.ctl.definir_cfg("solar_ativo", True)
+        self.async_write_ha_state()
+
+    async def async_turn_off(self, **kwargs) -> None:
+        await self.ctl.definir_cfg("solar_ativo", False)
+        self.async_write_ha_state()
+
+
+class SolarSituacao(_Base, SensorEntity):
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = ["desligado", "aguardando", "aproveitando", "sem_sensor"]
+    _attr_icon = "mdi:white-balance-sunny"
+
+    def __init__(self, ctl: ControladorAmbiente) -> None:
+        super().__init__(ctl, "solar_situacao")
+
+    @property
+    def native_value(self) -> str:
+        if self.ctl.cfg.get("solar_ativo") and not getattr(self.ctl.dados, "sensor_sobra", None):
+            return "sem_sensor"
+        return self.ctl.solar
