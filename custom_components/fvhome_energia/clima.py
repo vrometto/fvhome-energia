@@ -197,6 +197,8 @@ class ControladorAmbiente:
         self.pausa_ate = None
         if modo == "desligado":
             self._desligados_por_abertura.clear()
+            # sem o Conforto, o ar que ele tinha ligado fica como está e passa a ser do usuário
+            self.do_conforto.clear()
         self.agendar()
 
     async def definir_eficiencia(self, ligada: bool) -> None:
@@ -545,12 +547,14 @@ class ControladorAmbiente:
                 ligados = self._ligados()
             self._eram_do_conforto.clear()
 
-        # 2) fim do horário: desliga uma vez (quem religar depois, na mão, é respeitado)
+        # 2) fim do horário: desliga uma vez só os ares que o Conforto ligou;
+        #    ar ligado na mão é do usuário e continua como ele deixou
         if saiu_do_horario and self.cfg.get("desligar_fora_horario", True):
-            for eid in ligados:
+            alvo = [e for e in ligados if e in self.do_conforto]
+            for eid in alvo:
                 await self._desligar(eid)
             self.pausa_ate = None
-            ligados = []
+            ligados = [e for e in ligados if e not in alvo]
 
         # 3) casa vazia: depois do tempo configurado desliga uma vez (0 = nunca desliga)
         if presente:

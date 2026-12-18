@@ -132,7 +132,8 @@ Em **Configurar → Ajustar um cômodo** (ou *Adicionar cômodo com todas as op�
   | Temperatura programada no ar (quente) | 26 °C |
 
 * **horário de funcionamento** (opcional, pode passar da meia-noite, ex.: 09:00 até 00:00) — fora dele o
-  conforto não liga o ar, e no fim do horário os ares são desligados uma vez (dá para desativar);
+  conforto não liga o ar, e no fim do horário os ares que o Conforto ligou são desligados uma vez
+  (ar ligado na mão continua como está; dá para desativar);
 * **presença** (opcional: `zone.home`, pessoa, rastreador ou sensor) — sem ninguém em casa o conforto não liga,
   e depois do tempo configurado (padrão 30 min, 0 = nunca) os ares são desligados uma vez.
 
