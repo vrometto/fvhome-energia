@@ -504,7 +504,9 @@ class ControladorAmbiente:
                         "no_horario": no_horario, "presenca": presente,
                         "pausa_ate": self.pausa_ate.isoformat() if self.pausa_ate else None}
 
+        estava_no_sol = self.solar == "aproveitando"
         self._atualizar_solar(agora)
+        saiu_do_sol = estava_no_sol and self.solar != "aproveitando"
         self.ef = self._cfg_efetiva()
         self.detalhe["solar"] = self.solar
         conforto = self.modo == "conforto"
@@ -605,7 +607,22 @@ class ControladorAmbiente:
         if temp is None:
             self.status = "sem_temperatura"
             return
+        if saiu_do_sol:
+            # a sobra acabou: ar que o Conforto ligou só por causa do sol (a sala ainda não passou
+            # do limite normal de ligar) desliga, para não seguir gastando energia da rede
+            for eid in [e for e in ligados if e in self.do_conforto and self._so_pelo_sol(e, temp)]:
+                await self._desligar(eid)
+            ligados = self._ligados()
         await self._conforto(temp, ligados)
+
+    def _so_pelo_sol(self, eid: str, temp: float) -> bool:
+        """Sem o ajuste solar, este ar não estaria ligado (a sala está aquém do limite normal de ligar)."""
+        modo = self.hass.states.get(eid).state
+        if modo == HVACMode.COOL:
+            return temp < float(self.cfg["frio_liga"])
+        if modo == HVACMode.HEAT:
+            return temp > float(self.cfg["quente_liga"])
+        return False
 
     def _setpoint(self, sinal: int) -> float:
         """Temperatura programada no ar; com a eficiência ligada respeita os limites (ex.: nunca abaixo de 23 °C)."""

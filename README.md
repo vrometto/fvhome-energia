@@ -109,7 +109,8 @@ Em cada cômodo, ligue **Solar · aproveitar sobra** e ajuste na seção Configu
 Com sobra acima do valor de entrada pelo tempo configurado, o cômodo entra no **modo sol**: todos os limites
 do frio (liga, desliga, temperatura no ar, eficiência, mínimo permitido) descem o ajuste — e os do quente sobem.
 A casa usa a energia do sol para guardar frio. Quando a sobra cai abaixo do valor de saída pelo mesmo tempo,
-volta ao normal. O sensor **Solar · situação** mostra *Desligado*, *Aguardando sobra* ou *Aproveitando o sol*.
+volta ao normal; o ar que o Conforto ligou só por causa do sol (a sala ainda abaixo do limite normal de ligar)
+é desligado, para não seguir gastando energia da rede. O sensor **Solar · situação** mostra *Desligado*, *Aguardando sobra* ou *Aproveitando o sol*.
 Compensa mais para quem conectou o solar depois de 2023, tem bateria ou Tarifa Branca.
 
 ### Todas as opções
