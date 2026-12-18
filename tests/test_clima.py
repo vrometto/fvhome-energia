@@ -242,6 +242,43 @@ async def test_horario_e_presenca(hass: HomeAssistant, monkeypatch, freezer):
     assert hass.states.get(AR1).state == "off"
 
 
+async def test_fim_do_horario_respeita_ar_ligado_na_mao(hass: HomeAssistant, monkeypatch, freezer):
+    """No fim do horário só sai o que o Conforto ligou; ar ligado na mão continua como o usuário deixou."""
+    monkeypatch.setattr(clima_mod, "RELIGAR_MIN", clima_mod.timedelta(0))
+    await hass.config.async_set_time_zone("America/Sao_Paulo")
+    freezer.move_to("2026-12-17 20:50:00-03:00")
+    entry, _ = await _montar(hass, horario_inicio="09:00:00", horario_fim="21:00:00")
+
+    # Conforto desligado, só a Eficiência: ar ligado na mão passa das 21h ligado
+    await _ligar(hass, EFICIENCIA)
+    hass.states.async_set(TEMP, "25"); _ar(hass, AR1, "cool", 24); await hass.async_block_till_done()
+    await _avaliar(hass, entry)
+    freezer.move_to("2026-12-17 21:00:10-03:00"); await _avaliar(hass, entry)
+    assert hass.states.get(AR1).state == "cool"
+
+    # Conforto ligado: o ar que ele ligou sai no fim do horário; o ligado na mão fica
+    _ar(hass, AR1, "off"); await hass.async_block_till_done()
+    await _ligar(hass, CONFORTO)
+    freezer.move_to("2026-12-18 20:50:00-03:00")
+    hass.states.async_set(TEMP, "27"); await _avaliar(hass, entry)
+    assert hass.states.get(AR1).state == "cool"                   # ligado pelo Conforto
+    _ar(hass, AR2, "cool", 22); await hass.async_block_till_done()   # ligado na mão
+    await _avaliar(hass, entry)
+    freezer.move_to("2026-12-18 21:00:10-03:00"); await _avaliar(hass, entry)
+    assert hass.states.get(AR1).state == "off"
+    assert hass.states.get(AR2).state == "cool"
+
+    # desligar o Conforto entrega ao usuário o ar que ele tinha ligado
+    freezer.move_to("2026-12-19 19:00:00-03:00")
+    _ar(hass, AR2, "off"); await hass.async_block_till_done()       # desligar na mão pausa o Conforto por 60 min
+    freezer.move_to("2026-12-19 20:50:00-03:00")
+    hass.states.async_set(TEMP, "27"); await _avaliar(hass, entry)
+    assert hass.states.get(AR1).state == "cool"
+    await _ligar(hass, CONFORTO, False)
+    freezer.move_to("2026-12-19 21:00:10-03:00"); await _avaliar(hass, entry)
+    assert hass.states.get(AR1).state == "cool"
+
+
 async def test_validacoes_e_relatorio(hass: HomeAssistant):
     entry, _ = await _montar(hass)
     r = await hass.config_entries.options.async_init(entry.entry_id)

@@ -142,9 +142,9 @@
         "data_description": {
           "ares": "Com mais de um, o primeiro é o principal: liga primeiro e desliga por último. Os outros ligam quando a temperatura passa 1,5 °C do ponto de ligar.",
           "temperatura": "Use um sensor do cômodo — o sensor interno do ar costuma errar.",
-          "pausa_manual": "Ar ligado na mão nunca é desligado pelo Conforto (só pelo fim do horário, casa vazia ou janela). Ar desligado na mão: o Conforto espera esse tempo antes de poder religar.",
+          "pausa_manual": "Ar ligado na mão nunca é desligado pelo Conforto nem pelo fim do horário (só por casa vazia ou janela). Ar desligado na mão: o Conforto espera esse tempo antes de poder religar.",
           "limite_frio": "Com a eficiência ligada, nenhum ar fica abaixo disso — nem no conforto.",
-          "desligar_fora_horario": "Desliga uma vez, no fim do horário. Se alguém religar depois, a integração respeita.",
+          "desligar_fora_horario": "No fim do horário, desliga uma vez só os ares que o Conforto ligou. Ar ligado na mão continua como está.",
           "presenca": "Zona (ex.: zone.home), pessoa, rastreador ou sensor.",
           "tempo_sem_presenca": "0 = nunca desliga por casa vazia (só deixa de ligar).",
           "operacao": "Só resfriar, só aquecer, ou Automático (escolhe frio ou quente pela temperatura). Os campos do lado que não for usado são ignorados.",
