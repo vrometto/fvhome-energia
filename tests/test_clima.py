@@ -627,6 +627,43 @@ async def test_aproveitamento_solar(hass: HomeAssistant, monkeypatch, freezer):
     assert hass.states.get(AR1).state == "off"
 
 
+async def test_fim_da_sobra_desliga_ar_ligado_so_pelo_sol(hass: HomeAssistant, monkeypatch, freezer):
+    """Acabou a sobra: o ar que o Conforto ligou só por causa do sol desliga; se a sala já passou do limite normal, continua."""
+    monkeypatch.setattr(clima_mod, "RELIGAR_MIN", clima_mod.timedelta(0))
+    freezer.move_to("2026-12-09 12:00:00-03:00")
+    SOBRA, SOL = "sensor.energiasobra", "sensor.clima_sala_solar_situacao"
+    hass.states.async_set(SOBRA, "0", {"device_class": "power", "unit_of_measurement": "W"})
+    entry, _ = await _montar(hass, ares=[AR1])
+    r = await hass.config_entries.options.async_init(entry.entry_id)
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "clima_solar"})
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"sensor_sobra": SOBRA})
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "clima_salvar"})
+    await hass.async_block_till_done()
+    await _ligar(hass, CONFORTO)
+    await _ligar(hass, "switch.clima_sala_solar_aproveitar_sobra")
+
+    # sol: liga a 24,5 (26 - 1,5); a sala está em 25
+    hass.states.async_set(TEMP, "25"); hass.states.async_set(SOBRA, "1800"); await _avaliar(hass, entry)
+    freezer.move_to("2026-12-09 12:11:00-03:00"); await _avaliar(hass, entry)
+    assert hass.states.get(SOL).state == "aproveitando" and hass.states.get(AR1).state == "cool"
+    # nuvem por 10 min, sala ainda em 25 (abaixo dos 26 normais): desliga
+    hass.states.async_set(SOBRA, "0"); await _avaliar(hass, entry)
+    freezer.move_to("2026-12-09 12:22:00-03:00"); await _avaliar(hass, entry)
+    assert hass.states.get(SOL).state == "aguardando"
+    assert hass.states.get(AR1).state == "off"
+    await _avaliar(hass, entry)
+    assert hass.states.get(AR1).state == "off"                                 # e não religa sozinho
+
+    # sol de novo; quando a sobra acaba a sala já está em 26,5 (acima dos 26 normais): continua
+    hass.states.async_set(SOBRA, "1800"); await _avaliar(hass, entry)
+    freezer.move_to("2026-12-09 12:33:00-03:00"); await _avaliar(hass, entry)
+    assert hass.states.get(AR1).state == "cool"
+    hass.states.async_set(SOBRA, "0"); hass.states.async_set(TEMP, "26.5"); await _avaliar(hass, entry)
+    freezer.move_to("2026-12-09 12:44:00-03:00"); await _avaliar(hass, entry)
+    assert hass.states.get(SOL).state == "aguardando"
+    assert hass.states.get(AR1).state == "cool"
+
+
 async def test_mostra_quem_mexeu(hass: HomeAssistant, monkeypatch, hass_admin_user):
     from homeassistant.core import Context
     monkeypatch.setattr(clima_mod, "RELIGAR_MIN", clima_mod.timedelta(0))
