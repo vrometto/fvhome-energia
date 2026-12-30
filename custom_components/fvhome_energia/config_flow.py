@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import uuid
+from datetime import date
 from typing import Any
 
 import aiohttp
@@ -17,10 +19,11 @@ from .clima_auto import montar_ambientes
 from .const import (
     CONF_AMBIENTES_CLIMA, CONF_SENSOR_SOBRA, CONF_TIPO, CONF_TOKEN_CLIMA, PADROES_AMBIENTE, TIPO_CLIMA, TIPO_RELATORIO,
     normalizar_ambiente,
-    CONF_AMBIENTES, CONF_BATERIAS, CONF_CASA, CONF_ENVIO_AUTOMATICO, CONF_STATUS_ONLINE,
+    CONF_AMBIENTES, CONF_BATERIAS, CONF_CASA, CONF_ENVIO_AUTOMATICO, CONF_INICIO_HISTORICO, CONF_STATUS_ONLINE,
     CONF_POTENCIA_CASA, CONF_SO_CONSUMO, CONF_TEMP_EXTERNA,
-    CONF_TENSAO_FASES, CONF_TENSAO_NOMINAL, CONF_TOKEN, CONF_URL, DOMAIN, URL_PADRAO,
+    CONF_TENSAO_FASES, CONF_TENSAO_NOMINAL, CONF_TOKEN, CONF_TROCAS, CONF_URL, DOMAIN, URL_PADRAO,
 )
+from .montar import itens_do_painel
 
 
 async def _testar(hass, url: str, token: str) -> tuple[str | None, str | None]:
@@ -104,6 +107,10 @@ def _ent(dominio: str, classe: str | None = None, multiplo: bool = False) -> sel
     return sel.EntitySelector(sel.EntitySelectorConfig(filter=filtro, multiple=multiplo))
 
 
+def _rotulo_troca(t: dict[str, Any]) -> str:
+    return f"{t['nome']} (desde {date.fromisoformat(t['desde']).strftime('%d/%m/%Y')})"
+
+
 class OpcoesFVHome(OptionsFlow):
     """Menu: opções gerais, ambientes de climatização (adicionar/remover) e salvar."""
 
@@ -115,13 +122,17 @@ class OpcoesFVHome(OptionsFlow):
         if self._op is None:
             self._op = dict(self.config_entry.options)
             self._op[CONF_AMBIENTES] = [dict(a) for a in self._op.get(CONF_AMBIENTES, []) or []]
+            self._op[CONF_TROCAS] = [dict(t) for t in self._op.get(CONF_TROCAS, []) or []]
         return self._op
 
     async def async_step_init(self, entrada: dict[str, Any] | None = None) -> ConfigFlowResult:
         amb = self.op[CONF_AMBIENTES]
-        menu = ["geral", "ambiente_novo"] + (["ambiente_remover"] if amb else []) + ["salvar"]
+        menu = ["geral", "ambiente_novo"] + (["ambiente_remover"] if amb else [])
+        trocas = self.op[CONF_TROCAS]
+        menu += ["troca_nova"] + (["troca_remover"] if trocas else []) + ["salvar"]
         nomes = ", ".join(a["nome"] for a in amb) or "nenhum"
-        return self.async_show_menu(step_id="init", menu_options=menu, description_placeholders={"ambientes": nomes})
+        return self.async_show_menu(step_id="init", menu_options=menu, description_placeholders={
+            "ambientes": nomes, "trocas": ", ".join(_rotulo_troca(t) for t in trocas) or "nenhuma"})
 
     async def async_step_geral(self, entrada: dict[str, Any] | None = None) -> ConfigFlowResult:
         erros: dict[str, str] = {}
@@ -131,12 +142,17 @@ class OpcoesFVHome(OptionsFlow):
                 [float(x) for x in caps.split(",") if x.strip()]
             except ValueError:
                 erros[CONF_BATERIAS] = "baterias_invalidas"
+            inicio = str(entrada.get(CONF_INICIO_HISTORICO) or "").strip()
+            if inicio and not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", inicio):
+                erros[CONF_INICIO_HISTORICO] = "mes_invalido"
             if not erros:
-                for k in (CONF_TENSAO_FASES, CONF_POTENCIA_CASA, CONF_TEMP_EXTERNA):
+                for k in (CONF_TENSAO_FASES, CONF_POTENCIA_CASA, CONF_TEMP_EXTERNA, CONF_INICIO_HISTORICO):
                     self.op.pop(k, None)   # campo apagado no formulário = remover
-                self.op.update(entrada)
+                self.op.update({k: v for k, v in entrada.items() if k != CONF_INICIO_HISTORICO})
+                if inicio:
+                    self.op[CONF_INICIO_HISTORICO] = inicio
                 return await self.async_step_init()
-        o = self.op
+        o = {**self.op, **(entrada or {})}
         sug = lambda k: {"suggested_value": o.get(k)}  # noqa: E731
         esquema = vol.Schema({
             vol.Optional(CONF_ENVIO_AUTOMATICO, default=o.get(CONF_ENVIO_AUTOMATICO, True)): bool,
@@ -148,6 +164,7 @@ class OpcoesFVHome(OptionsFlow):
             vol.Optional(CONF_POTENCIA_CASA, description=sug(CONF_POTENCIA_CASA)): _ent("sensor", "power"),
             vol.Optional(CONF_BATERIAS, default=o.get(CONF_BATERIAS, "5,10")): str,
             vol.Optional(CONF_TEMP_EXTERNA, description=sug(CONF_TEMP_EXTERNA)): _ent("sensor", "temperature"),
+            vol.Optional(CONF_INICIO_HISTORICO, description=sug(CONF_INICIO_HISTORICO)): str,
         })
         return self.async_show_form(step_id="geral", data_schema=esquema, errors=erros)
 
@@ -179,6 +196,59 @@ class OpcoesFVHome(OptionsFlow):
         esquema = vol.Schema({vol.Optional("remover", default=[]): sel.SelectSelector(
             sel.SelectSelectorConfig(options=nomes, multiple=True, mode=sel.SelectSelectorMode.LIST))})
         return self.async_show_form(step_id="ambiente_remover", data_schema=esquema)
+
+    async def async_step_troca_nova(self, entrada: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Troca de medidor: o antigo vale até a véspera e o novo a partir da data."""
+        from homeassistant.components.energy.data import async_get_manager
+        painel = itens_do_painel((await async_get_manager(self.hass)).data)
+        erros: dict[str, str] = {}
+        if entrada is not None:
+            nome, novo, antigos = entrada["nome"].strip(), entrada["novo"], entrada["antigos"]
+            desde, ate = entrada["desde"], entrada.get("antigos_ate")
+            ja = {v["stat"] for t in self.op[CONF_TROCAS] for v in t["antigos"]}
+            if not nome:
+                erros["nome"] = "nome_vazio"
+            elif not antigos:
+                erros["antigos"] = "sem_antigos"
+            elif novo in antigos:
+                erros["novo"] = "medidor_igual"
+            elif ja & set(antigos):
+                erros["antigos"] = "medidor_ja_trocado"
+            elif ate and date.fromisoformat(ate) < date.fromisoformat(desde):
+                erros["antigos_ate"] = "data_invertida"
+            else:
+                troca = {"id": uuid.uuid4().hex[:8], "nome": nome, "novo": novo, "desde": desde,
+                         "antigos": [i for i in painel if i["stat"] in antigos]}
+                if ate:
+                    troca["antigos_ate"] = ate
+                self.op[CONF_TROCAS].append(troca)
+                return await self.async_step_init()
+        rotulos: dict[str, str] = {}
+        for i in painel:
+            st = self.hass.states.get(i["stat"])
+            rotulos.setdefault(i["stat"], i["nome"] or (st.name if st else i["stat"]))
+        esquema = vol.Schema({
+            vol.Required("nome"): str,
+            vol.Required("antigos", default=[]): sel.SelectSelector(sel.SelectSelectorConfig(
+                options=[sel.SelectOptionDict(value=k, label=f"{v} ({k})") for k, v in rotulos.items()],
+                multiple=True, mode=sel.SelectSelectorMode.DROPDOWN)),
+            vol.Required("novo"): _ent("sensor", "energy"),
+            vol.Required("desde"): sel.DateSelector(),
+            vol.Optional("antigos_ate"): sel.DateSelector(),
+        })
+        if entrada is not None:
+            esquema = self.add_suggested_values_to_schema(esquema, entrada)
+        return self.async_show_form(step_id="troca_nova", data_schema=esquema, errors=erros)
+
+    async def async_step_troca_remover(self, entrada: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if entrada is not None:
+            tirar = set(entrada.get("remover", []))
+            self.op[CONF_TROCAS] = [t for t in self.op[CONF_TROCAS] if t["id"] not in tirar]
+            return await self.async_step_init()
+        esquema = vol.Schema({vol.Optional("remover", default=[]): sel.SelectSelector(sel.SelectSelectorConfig(
+            options=[sel.SelectOptionDict(value=t["id"], label=_rotulo_troca(t)) for t in self.op[CONF_TROCAS]],
+            multiple=True, mode=sel.SelectSelectorMode.LIST))})
+        return self.async_show_form(step_id="troca_remover", data_schema=esquema)
 
     async def async_step_salvar(self, entrada: dict[str, Any] | None = None) -> ConfigFlowResult:
         return self.async_create_entry(data=self.op)

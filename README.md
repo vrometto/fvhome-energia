@@ -25,6 +25,16 @@ Em **Configurar** na integração: sensores de tensão por fase (seção *Qualid
 potência da casa (análise de bateria), temperatura externa e **ambientes de climatização** (um por ar-condicionado: nome, potência, temperatura do cômodo).
 Se um sensor de tensão não grava estatísticas, a integração cria uma cópia que grava.
 
+### Troca de medidor
+
+Trocou uma tomada por um medidor, ou passou a medir a geração em outro ponto? Em **Configurar → Registrar troca de
+medidor**, escolha os medidores antigos, o novo e a data. O relatório usa cada um só no seu período, sem somar a mesma
+energia duas vezes, e junta aparelhos com o mesmo nome. Registre a troca **antes** de tirar o antigo do Painel de Energia:
+depois disso o Painel pode ser atualizado, porque a troca guarda os antigos.
+
+Se o Home Assistant começou a gravar no meio de um mês, informe em **Opções gerais** o primeiro mês com dados completos;
+os meses anteriores ficam fora da comparação.
+
 ## Uso
 
 * Envio automático no dia 1, por volta das 6h.

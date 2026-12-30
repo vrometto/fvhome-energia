@@ -7,7 +7,7 @@ e devolve um dicionário. Assim a lógica pode ser testada fora do HA e fica igu
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import datetime, tzinfo
+from datetime import date, datetime, timedelta, tzinfo
 from typing import Any
 
 PAPEIS_HORA = ("rede_importada", "rede_exportada", "solar", "bateria_descarga", "bateria_carga")
@@ -48,6 +48,37 @@ def itens_do_painel(prefs: dict[str, Any] | None) -> list[dict[str, str]]:
     return itens
 
 
+def aplicar_trocas(itens: list[dict[str, str]], trocas: list[dict[str, Any]] | None) -> list[dict[str, str]]:
+    """Troca de medidor: cada item passa a valer só no seu período (``de``/``ate``, AAAA-MM-DD, inclusive).
+
+    Os medidores antigos ficam guardados na própria troca (com papel e nome). Assim o resultado é o mesmo
+    com o Painel de Energia ainda nos antigos ou já atualizado para o novo.
+    """
+    itens = [dict(i) for i in itens]
+    for t in trocas or []:
+        desde, novo = t["desde"], t["novo"]
+        ate = t.get("antigos_ate") or (date.fromisoformat(desde) - timedelta(days=1)).isoformat()
+        for velho in t.get("antigos") or []:
+            achados = [i for i in itens if i["stat"] == velho["stat"] and i["papel"] == velho["papel"]]
+            if not achados:
+                achados = [{"papel": velho["papel"], "nome": velho.get("nome") or t["nome"], "stat": velho["stat"]}]
+                itens += achados
+            for i in achados:
+                i["ate"] = ate
+        for papel in dict.fromkeys(v["papel"] for v in t.get("antigos") or []):
+            achados = [i for i in itens if i["stat"] == novo and i["papel"] == papel]
+            if not achados:
+                achados = [{"papel": papel, "nome": t["nome"], "stat": novo}]
+                itens += achados
+            for i in achados:
+                i["de"] = desde
+    return itens
+
+
+def _vale(it: dict[str, Any], dia: str) -> bool:
+    return (it.get("de") or "0000-01-01") <= dia <= (it.get("ate") or "9999-12-31")
+
+
 def _ts(v: Any) -> float:
     """Início da linha de estatística em segundos (aceita float, ms ou datetime)."""
     if isinstance(v, datetime):
@@ -56,8 +87,8 @@ def _ts(v: Any) -> float:
     return v / 1000 if v > 1e11 else v
 
 
-def _mes_local(v: Any, tz: tzinfo) -> str:
-    return datetime.fromtimestamp(_ts(v), tz).strftime("%Y-%m")
+def _dia_local(v: Any, tz: tzinfo) -> str:
+    return datetime.fromtimestamp(_ts(v), tz).strftime("%Y-%m-%d")
 
 
 def _r(v: float | None, n: int) -> float | None:
@@ -84,21 +115,31 @@ def montar_resumo(
     tensao_cfg: dict,
     parcial_ate: datetime | None = None,
     origem: str = "",
+    st_dia: dict[str, list[dict]] | None = None,
+    mes_antigo: bool = False,
 ) -> dict[str, Any]:
+    # medidor trocado que não vale em nenhum dos meses do relatório não entra
+    itens = [i for i in itens if (i.get("de") or "0")[:7] <= meses[-1] and (i.get("ate") or "9999")[:7] >= meses[0]]
+
     # --- valor por sensor e por mês
     detalhe = []
     for it in itens:
-        rows = st_mes.get(it["stat"], [])
+        # medidor com período ("de"/"ate"): soma dia a dia; os outros usam a estatística do mês
+        datado = bool(it.get("de") or it.get("ate"))
+        rows = (st_dia or {} if datado else st_mes).get(it["stat"], [])
         por_mes: dict[str, float | None] = {c: None for c in meses}
         for r in rows:
-            c = _mes_local(r["start"], tz)
-            if c in por_mes and r.get("change") is not None:
-                por_mes[c] = round(float(r["change"]), 2)
+            dia = _dia_local(r["start"], tz)
+            c = dia[:7]
+            if c in por_mes and r.get("change") is not None and _vale(it, dia):
+                por_mes[c] = (por_mes[c] or 0) + float(r["change"])
+        por_mes = {c: _r(v, 2) for c, v in por_mes.items()}
         detalhe.append({
             "papel": it["papel"],
             "nome": it.get("nome") or nomes.get(it["stat"]) or it["stat"],
             "statistic_id": it["stat"],
             "por_mes": por_mes,
+            **{k: it[k] for k in ("de", "ate") if it.get(k)},
         })
 
     # --- alertas (sensor parou, começou, nunca mediu...)
@@ -108,25 +149,41 @@ def montar_resumo(
         if sid in vistos:
             continue
         vistos.add(sid)
-        f = [(l["por_mes"][c] or 0) > 0.5 for c in meses]
+        # medidor trocado: só avalia os meses em que ele valia
+        validos = [c for c in meses if (l.get("de") or "0")[:7] <= c <= (l.get("ate") or "9999")[:7]]
+        f = [(l["por_mes"][c] or 0) > 0.5 for c in validos]
+        if not f:
+            continue
+        if mes_antigo and all(l["por_mes"][c] is None for c in validos):
+            continue   # relatório retroativo e sensor sem nenhum registro: ele ainda não existia
         if not any(f):
             alertas.append({"tipo": "nunca_mediu", "nome": l["nome"], "statistic_id": sid,
                             "texto": f"{l['nome']}: sem leitura no período (porta vazia ou sensor sem uso?)"})
         elif not all(f):
             ultimo = len(f) - 1 - f[::-1].index(True)
             primeiro = f.index(True)
+            if ultimo < len(f) - 1 and l.get("ate"):
+                continue   # antigo da troca: parar de medir era esperado
             if ultimo < len(f) - 1:
                 alertas.append({"tipo": "parou", "nome": l["nome"], "statistic_id": sid,
-                                "texto": f"{l['nome']}: PAROU de medir em {meses[ultimo + 1]} — verificar"})
+                                "texto": f"{l['nome']}: PAROU de medir em {validos[ultimo + 1]} — verificar"})
             elif primeiro > 0:
                 alertas.append({"tipo": "comecou", "nome": l["nome"], "statistic_id": sid,
-                                "texto": f"{l['nome']}: começou a medir em {meses[primeiro]} (sensor novo ou religado)"})
+                                "texto": f"{l['nome']}: começou a medir em {validos[primeiro]} (sensor novo ou religado)"})
             else:
                 alertas.append({"tipo": "falha_intermitente", "nome": l["nome"], "statistic_id": sid,
                                 "texto": f"{l['nome']}: sem leitura em parte do período — verificar"})
     alertas.sort(key=lambda a: ORDEM_ALERTAS.index(a["tipo"]))
 
-    aparelhos = {l["nome"]: l["por_mes"] for l in detalhe if l["papel"] == "aparelho"}
+    # mesmo nome (medidor antigo + novo) = um aparelho só
+    aparelhos: dict[str, dict[str, float | None]] = {}
+    for l in detalhe:
+        if l["papel"] != "aparelho":
+            continue
+        ant = aparelhos.get(l["nome"])
+        aparelhos[l["nome"]] = dict(l["por_mes"]) if ant is None else {
+            c: None if ant[c] is None and v is None else round((ant[c] or 0) + (v or 0), 2)
+            for c, v in l["por_mes"].items()}
 
     # --- totais por mês, consumo da casa e saldo solar
     totais: dict[str, dict[str, float]] = {}
@@ -151,9 +208,10 @@ def montar_resumo(
     for papel in PAPEIS_HORA:
         soma: dict[int, float] = defaultdict(float)
         achou = False
-        for sid in {it["stat"] for it in itens if it["papel"] == papel}:
-            for r in st_hora.get(sid, []):
-                if r.get("change") is None:
+        for it in {i["stat"]: i for i in itens if i["papel"] == papel}.values():
+            datado = bool(it.get("de") or it.get("ate"))
+            for r in st_hora.get(it["stat"], []):
+                if r.get("change") is None or (datado and not _vale(it, _dia_local(r["start"], tz))):
                     continue
                 soma[int(_ts(r["start"]))] += float(r["change"])
                 achou = True
@@ -197,8 +255,11 @@ def montar_resumo(
     return resumo
 
 
-def meses_do_relatorio(mes_ref: str) -> list[str]:
-    """Mês do relatório + 2 anteriores, do mais antigo para o mais novo."""
+def meses_do_relatorio(mes_ref: str, inicio: str | None = None) -> list[str]:
+    """Mês do relatório + 2 anteriores, do mais antigo para o mais novo.
+
+    ``inicio`` (AAAA-MM): primeiro mês com dados completos; os anteriores ficam fora da comparação.
+    """
     a, m = int(mes_ref[:4]), int(mes_ref[5:7])
     out = []
     for k in (2, 1, 0):
@@ -206,4 +267,4 @@ def meses_do_relatorio(mes_ref: str) -> list[str]:
         if mm <= 0:
             mm, aa = mm + 12, a - 1
         out.append(f"{aa:04d}-{mm:02d}")
-    return out
+    return [c for c in out if not inicio or c >= inicio or c == mes_ref]
