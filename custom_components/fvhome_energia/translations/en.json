@@ -48,11 +48,13 @@
     "step": {
       "init": {
         "title": "O que entra no relatório",
-        "description": "Energia vem do Painel de Energia. Aqui você liga as seções extras.\\n\\nAmbientes de climatização: {ambientes}",
+        "description": "Energia vem do Painel de Energia. Aqui você liga as seções extras.\\n\\nAmbientes de climatização: {ambientes}\\n\\nTrocas de medidor: {trocas}",
         "menu_options": {
           "geral": "Opções gerais (envio, monitoramento, tensão, bateria, temperatura externa)",
           "ambiente_novo": "Adicionar ambiente de climatização",
           "ambiente_remover": "Remover ambiente de climatização",
+          "troca_nova": "Registrar troca de medidor",
+          "troca_remover": "Remover troca de medidor",
           "salvar": "Salvar e sair"
         }
       },
@@ -66,12 +68,14 @@
           "tensao_fases": "Sensores de tensão de cada fase",
           "potencia_casa": "Potência da casa (W) — para a análise de bateria",
           "baterias_kwh": "Baterias para simular (kWh, separadas por vírgula)",
-          "temp_externa": "Temperatura externa (usada na climatização)"
+          "temp_externa": "Temperatura externa (usada na climatização)",
+          "inicio_historico": "Primeiro mês com dados completos (AAAA-MM, opcional)"
         },
         "data_description": {
           "tensao_fases": "Seção Qualidade da energia (faixas da ANEEL). Se o sensor não grava estatísticas, a integração cria uma cópia que grava.",
           "medidor_so_consumo": "Ligue se o consumo da casa é o próprio valor do medidor da rede (sem descontar exportação).",
-          "status_online": "Permite à FV Home ver se a casa ficou sem internet e se algum sensor usado no relatório parou de medir. Envia só versões e o nome dos sensores do relatório que estão sem leitura — nenhum valor medido."
+          "status_online": "Permite à FV Home ver se a casa ficou sem internet e se algum sensor usado no relatório parou de medir. Envia só versões e o nome dos sensores do relatório que estão sem leitura — nenhum valor medido.",
+          "inicio_historico": "Meses anteriores não entram na comparação do relatório. Ex.: 2026-01."
         }
       },
       "ambiente_novo": {
@@ -172,6 +176,29 @@
         "data_description": {
           "sensor_sobra": "Deixe vazio para desligar o aproveitamento solar na casa toda."
         }
+      },
+      "troca_nova": {
+        "title": "Troca de medidor",
+        "description": "O relatório usa o medidor antigo até a véspera e o novo a partir da data, sem contar a energia duas vezes. Registre a troca antes de tirar o medidor antigo do Painel de Energia.",
+        "data": {
+          "nome": "Nome no relatório (ex.: Filtro)",
+          "antigos": "Medidores antigos (do Painel de Energia)",
+          "novo": "Medidor novo (energia, kWh)",
+          "desde": "O novo vale a partir de",
+          "antigos_ate": "Último dia do antigo (opcional)"
+        },
+        "data_description": {
+          "nome": "Use o mesmo nome do aparelho antigo para os dois aparecerem somados em uma linha só.",
+          "antigos": "Pode marcar vários, por exemplo todas as entradas dos inversores.",
+          "desde": "Prefira o primeiro dia completo do medidor novo.",
+          "antigos_ate": "Só preencha se o antigo ainda foi usado, em horários alternados, depois dessa data. Nesse período os dois são somados."
+        }
+      },
+      "troca_remover": {
+        "title": "Remover trocas de medidor",
+        "data": {
+          "remover": "Trocas para remover"
+        }
       }
     },
     "error": {
@@ -183,7 +210,12 @@
       "horario_incompleto": "Preencha início e fim, ou deixe os dois vazios.",
       "frio_invertido": "Desligar o frio precisa ser numa temperatura menor que a de ligar.",
       "quente_invertido": "Desligar o quente precisa ser numa temperatura maior que a de ligar.",
-      "faixas_cruzadas": "No automático, o quente precisa desligar abaixo de onde o frio liga, e ligar abaixo de onde o frio desliga."
+      "faixas_cruzadas": "No automático, o quente precisa desligar abaixo de onde o frio liga, e ligar abaixo de onde o frio desliga.",
+      "mes_invalido": "Use o formato AAAA-MM, ex.: 2026-01.",
+      "sem_antigos": "Escolha pelo menos um medidor antigo.",
+      "medidor_igual": "O medidor novo não pode ser um dos antigos.",
+      "medidor_ja_trocado": "Um desses medidores já está em outra troca.",
+      "data_invertida": "O último dia do antigo não pode ser antes da data do novo."
     }
   },
   "entity": {

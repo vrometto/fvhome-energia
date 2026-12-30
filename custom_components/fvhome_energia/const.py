@@ -1,6 +1,6 @@
 """Constantes da integração FV Home Energia."""
 DOMAIN = "fvhome_energia"
-VERSAO = "0.6.1"
+VERSAO = "0.7.0"
 
 URL_PADRAO = "https://app.fvhome.com.br/api/relatorio"
 
@@ -15,6 +15,8 @@ CONF_AMBIENTES = "ambientes"          # climatização: [{nome, potencia, temp_i
 CONF_POTENCIA_CASA = "potencia_casa"
 CONF_BATERIAS = "baterias_kwh"
 CONF_ENVIO_AUTOMATICO = "envio_automatico"
+CONF_INICIO_HISTORICO = "inicio_historico"   # AAAA-MM: primeiro mês com dados completos
+CONF_TROCAS = "trocas_medidor"   # [{id, nome, novo, desde, antigos_ate, antigos: [{stat, papel, nome}]}]
 CONF_STATUS_ONLINE = "status_online"      # avisar o portal a cada 5 min (casa online no painel)
 
 SERVICO_ENVIAR = "enviar_relatorio"

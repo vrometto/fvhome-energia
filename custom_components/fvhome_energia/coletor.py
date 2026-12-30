@@ -19,11 +19,11 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import dt as dt_util
 
 from .const import (
-    CONF_AMBIENTES, CONF_BATERIAS, CONF_CASA,
+    CONF_AMBIENTES, CONF_BATERIAS, CONF_CASA, CONF_INICIO_HISTORICO,
     CONF_POTENCIA_CASA, CONF_SO_CONSUMO, CONF_TEMP_EXTERNA, CONF_TENSAO_FASES,
-    CONF_TENSAO_NOMINAL, CONF_TOKEN, CONF_URL, DOMAIN, URL_PADRAO, VERSAO,
+    CONF_TENSAO_NOMINAL, CONF_TOKEN, CONF_TROCAS, CONF_URL, DOMAIN, URL_PADRAO, VERSAO,
 )
-from .montar import itens_do_painel, meses_do_relatorio, montar_resumo
+from .montar import aplicar_trocas, itens_do_painel, meses_do_relatorio, montar_resumo
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -77,7 +77,7 @@ async def montar(hass: HomeAssistant, entry: ConfigEntry, mes: str | None = None
         parcial_ate = fim
     else:
         fim = fim_mes
-    meses = meses_do_relatorio(mes_ref)
+    meses = meses_do_relatorio(mes_ref, _opc(entry, CONF_INICIO_HISTORICO))
     ini_3m = datetime(int(meses[0][:4]), int(meses[0][5:7]), 1, tzinfo=tz)
 
     # fontes do Painel de Energia
@@ -86,6 +86,7 @@ async def montar(hass: HomeAssistant, entry: ConfigEntry, mes: str | None = None
     itens = itens_do_painel(manager.data)
     if not itens:
         raise ErroEnvio("O Painel de Energia do Home Assistant ainda não tem nenhuma fonte configurada.")
+    itens = aplicar_trocas(itens, _opc(entry, CONF_TROCAS))
     nomes = {i["stat"]: (hass.states.get(i["stat"]).name if hass.states.get(i["stat"]) else i["stat"]) for i in itens}
 
     # configurações opcionais (opções da integração)
@@ -110,9 +111,11 @@ async def montar(hass: HomeAssistant, entry: ConfigEntry, mes: str | None = None
 
     kwh = {"energy": "kWh"}
     ids_todos = {i["stat"] for i in itens}
+    ids_dia = {i["stat"] for i in itens if i.get("de") or i.get("ate")}
     ids_hora = {i["stat"] for i in itens if i["papel"] != "aparelho"}
-    st_mes, st_hora, st_media, st_max, st_tensao = await asyncio.gather(
-        _stats(hass, ini_3m, fim, ids_todos, "month", {"change"}, kwh),
+    st_mes, st_dia, st_hora, st_media, st_max, st_tensao = await asyncio.gather(
+        _stats(hass, ini_3m, fim, ids_todos - ids_dia, "month", {"change"}, kwh),
+        _stats(hass, ini_3m, fim, ids_dia, "day", {"change"}, kwh),
         _stats(hass, ini_mes, fim, ids_hora, "hour", {"change"}, kwh),
         _stats(hass, ini_mes, fim, {clima_cfg.get("temp_externa")}
                | {a.get(k) for a in clima_cfg.get("ambientes", []) for k in ("potencia", "temp_interna")},
@@ -126,6 +129,7 @@ async def montar(hass: HomeAssistant, entry: ConfigEntry, mes: str | None = None
         nomes=nomes, st_mes=st_mes, st_hora=st_hora, st_media=st_media, st_max=st_max, st_tensao=st_tensao,
         tz=tz, agora=agora, medidor_so_consumo=bool(_opc(entry, CONF_SO_CONSUMO, False)),
         clima_cfg=clima_cfg, bateria_cfg=bateria_cfg, tensao_cfg=tensao_cfg, parcial_ate=parcial_ate,
+        st_dia=st_dia, mes_antigo=agora - fim > timedelta(days=45),
         origem=f"fvhome_energia {VERSAO}",
     )
 

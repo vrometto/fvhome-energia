@@ -20,12 +20,13 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, __version__ as HA_VERSAO
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_AMBIENTES, CONF_POTENCIA_CASA, CONF_TEMP_EXTERNA, CONF_TENSAO_FASES,
-    CONF_TOKEN, CONF_URL, URL_PADRAO, VERSAO,
+    CONF_TOKEN, CONF_TROCAS, CONF_URL, URL_PADRAO, VERSAO,
 )
-from .montar import itens_do_painel
+from .montar import aplicar_trocas, itens_do_painel
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -56,9 +57,11 @@ def sensores_do_relatorio(entry: ConfigEntry, painel: dict[str, Any] | None) -> 
         if isinstance(ent, str) and ent and ":" not in ent and ent not in vistos:
             vistos[ent] = papel
 
-    for item in itens_do_painel(painel):
-        add(item["stat"], item["papel"])
     op = {**entry.data, **entry.options}
+    hoje = dt_util.now().date().isoformat()
+    for item in aplicar_trocas(itens_do_painel(painel), op.get(CONF_TROCAS)):
+        if (item.get("de") or "") <= hoje <= (item.get("ate") or "9999"):   # medidor já trocado não é falha
+            add(item["stat"], item["papel"])
     for ent in op.get(CONF_TENSAO_FASES) or []:
         add(ent, "tensao")
     add(op.get(CONF_POTENCIA_CASA), "potencia_casa")
